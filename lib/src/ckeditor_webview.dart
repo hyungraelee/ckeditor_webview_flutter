@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'ckeditor_content_stats.dart';
 import 'ckeditor_controller.dart';
 import 'ckeditor_error.dart';
 import 'ckeditor_translation_loader.dart';
@@ -32,8 +33,10 @@ class CkEditorWebView extends StatefulWidget {
     this.autoHeight = false,
     this.minHeight = 300,
     this.changeDebounce = const Duration(milliseconds: 300),
+    this.enableContentStats = false,
     this.onReady,
     this.onChanged,
+    this.onContentStatsChanged,
     this.onFocus,
     this.onBlur,
     this.onError,
@@ -182,6 +185,19 @@ class CkEditorWebView extends StatefulWidget {
 
   /// Applied when the local editor is created (including recreation/retry).
   final Duration changeDebounce;
+
+  /// Enables model text/empty-content statistics. Disabled by default, with no
+  /// statistics calculations, events, or counter UI. Applied on creation/retry;
+  /// changing this option takes effect on the next editor creation.
+  /// Regenerate older [editorAsset] builds before enabling this feature.
+  final bool enableContentStats;
+
+  /// Initial statistics after [onReady], then deduplicated updates using
+  /// [changeDebounce]. Only emitted if [enableContentStats] was true when
+  /// this editor session was created.
+  /// Use [CkEditorController.getContentStats] for an up-to-date validation read.
+  final ValueChanged<CkEditorContentStats>? onContentStatsChanged;
+
   final VoidCallback? onReady;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onFocus;
@@ -259,6 +275,9 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         },
         onChanged: (html) {
           if (_isCurrent(owner)) widget.onChanged?.call(html);
+        },
+        onContentStatsChanged: (stats) {
+          if (_isCurrent(owner)) widget.onContentStatsChanged?.call(stats);
         },
         onFocus: () {
           if (_isCurrent(owner)) widget.onFocus?.call();
@@ -428,6 +447,11 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
             'Generated asset does not support custom CSS. Rebuild it.',
           );
         }
+        if (widget.enableContentStats && info['supportsContentStats'] != true) {
+          throw const FormatException(
+            'Generated asset does not support content statistics. Rebuild it.',
+          );
+        }
       } catch (error) {
         if (_isCurrent(owner)) {
           controller.reportError(
@@ -481,6 +505,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
       changeDebounce: widget.changeDebounce,
       autoHeight: widget.autoHeight,
       minHeight: widget.minHeight,
+      enableContentStats: widget.enableContentStats,
       uiLanguage: uiLanguage,
       toolbarItems: widget.toolbarItems,
       config: widget.config,
