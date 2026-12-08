@@ -158,7 +158,36 @@ test('null and empty options preserve default features, toolbar, and CSS', async
     assert.equal(h.config.toolbar.items.includes('numberedList'), false);
     assert.ok(h.pluginNames.includes('List'));
     assert.ok(h.pluginNames.includes('Link'));
+    assert.equal(h.pluginNames.includes('Table'), false);
+    assert.equal(h.pluginNames.includes('TableToolbar'), false);
+    assert.equal(h.config.toolbar.items.includes('insertTable'), false);
+    assert.equal(Object.hasOwn(h.config, 'table'), false);
     assert.equal(Object.hasOwn(h.config, 'licenseKey'), false);
+  }
+});
+
+test('table plugins and UI are explicitly opt-in', async t => {
+  for (const toolbarItems of [undefined, [], ['insertTable', '|', 'bold']]) {
+    const h = createHarness();
+    t.after(() => h.destroy());
+    await h.initialize({ enableTables: true, toolbarItems });
+    assert.ok(h.pluginNames.includes('Table'));
+    assert.ok(h.pluginNames.includes('TableToolbar'));
+    assert.deepEqual(h.config.table.contentToolbar, ['tableColumn', 'tableRow', 'mergeTableCells']);
+    if (toolbarItems) assert.deepEqual(h.config.toolbar.items, toolbarItems);
+    else assert.equal(h.config.toolbar.items.at(-1), 'insertTable');
+  }
+});
+
+test('older bundles remain usable unless table plugins are requested', async t => {
+  for (const enableTables of [false, true]) {
+    const h = createHarness();
+    t.after(() => h.destroy());
+    delete h.bundle.Table;
+    delete h.bundle.TableToolbar;
+    await h.initialize({ enableTables });
+    assert.equal(h.messages.at(-1).type, enableTables ? 'error' : 'ready');
+    if (enableTables) assert.equal(h.messages.at(-1).data.code, 'plugins_missing');
   }
 });
 
@@ -186,7 +215,9 @@ test('invalid toolbar, CSS and activation fail through the error channel', async
   for (const [options, code] of [
     [{ toolbarItems: ['unsupported'] }, 'invalid_toolbar_items'],
     [{ customCss: {} }, 'invalid_custom_css'],
-    [{ licenseKey: '  ' }, 'invalid_license_key']
+    [{ licenseKey: '  ' }, 'invalid_license_key'],
+    [{ enableTables: 'true' }, 'invalid_argument'],
+    [{ toolbarItems: ['insertTable'] }, 'invalid_toolbar_items']
   ]) {
     const h = createHarness();
     t.after(() => h.destroy());

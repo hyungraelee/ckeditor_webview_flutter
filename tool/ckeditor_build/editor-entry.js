@@ -26,3 +26,5 @@ export { default as Indent } from '@ckeditor/ckeditor5-indent/src/indent';
 export { default as IndentBlock } from '@ckeditor/ckeditor5-indent/src/indentblock';
 export { default as Link } from '@ckeditor/ckeditor5-link/src/link';
 export { default as List } from '@ckeditor/ckeditor5-list/src/list';
+export { default as Table } from '@ckeditor/ckeditor5-table/src/table';
+export { default as TableToolbar } from '@ckeditor/ckeditor5-table/src/tabletoolbar';

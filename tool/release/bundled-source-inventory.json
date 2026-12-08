@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "scope": "Emitted webpack chunk modules for the bundled editor; not a complete corresponding-source archive or a legal compliance certification.",
-  "baselineCommit": "d175772d1201b1ccb4aa17d33935bd49477242f1",
+  "baselineCommit": "07f726351dfb6faf503c12dcba6fa64360478b36",
   "editorVersion": "41.4.1",
   "buildEnvironment": {
     "node": "23.9.0",
@@ -9,13 +9,13 @@
     "webpack": "5.91.0",
     "mode": "production"
   },
-  "lockfileSha256": "a0d01100929a99fde6452cceb48b24a8269bf6c40adfdced409cecf6cbbfa3d1",
+  "lockfileSha256": "b94089beb0903248db834b5a6b9243bacc803f10e39218f69aa45b43825602fe",
   "matchedAssetsSha256": {
-    "ckeditor.js": "63b0f19fbad49cf734d78d534bef2b491e43c7a293d1496a175a07098a87faff",
-    "ckeditor.css": "22f3daec6aeb679538ff25b48a100912689700489746ab6524ad79797fd08381",
-    "ckeditor.js.LICENSE.txt": "1fc9064e663b7bf397669cc1a1722d864ce9027be8b30d6f02f8826084ca6b42",
+    "ckeditor.js": "1a0f2769f12a117e375480060bbb720ad694f731307a6a4f46d9c2fcb9533e3d",
+    "ckeditor.css": "ed948f17d824da1f507a6f628ebce81138199f11a32c8aabc3c45b54dfef8f85",
+    "ckeditor.js.LICENSE.txt": "16c4ea390e8a273fd41469b78e90c34827a39349ea9a31e224b3d4d7446a8bd1",
     "CKEDITOR-LICENSE.txt": "34deaa6bfca4b72db248f84bbe49e4c0e9df269f6c85ecd4803b73db81cc8641",
-    "build-info.json": "51acc31b53191f7e2bbf536c2c566fba45d061482f5d844272c7b3c7c9c111a9"
+    "build-info.json": "a458a6725976e6d02dd256133934d514679b703c2132d1d30753b6c9a8a136e9"
   },
   "runtimePackages": [
     {
@@ -277,6 +277,19 @@
       "npmTarball": "https://registry.npmjs.org/@ckeditor/ckeditor5-special-characters/-/ckeditor5-special-characters-41.4.1.tgz",
       "npmIntegrity": "sha512-6bCM3oHhPbfi7EEZSfiBWqTpKZ1tfTDB2iW81OPCYYGTQwc0PFogrfe1mtie1POlWelD+mO8P41o70GfOQ3Ysg==",
       "moduleIdentifierCount": 15
+    },
+    {
+      "name": "@ckeditor/ckeditor5-table",
+      "version": "41.4.1",
+      "license": "GPL-2.0-or-later",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/ckeditor/ckeditor5.git",
+        "directory": "packages/ckeditor5-table"
+      },
+      "npmTarball": "https://registry.npmjs.org/@ckeditor/ckeditor5-table/-/ckeditor5-table-41.4.1.tgz",
+      "npmIntegrity": "sha512-4hI0FFH9Zvr9qdrFxnt5tovMgPOE0AfLhFQu3SZx2TLdSkpPwP4a+H/ucyMwuuiiCa8aAHchq2sqs6WXI0qZvA==",
+      "moduleIdentifierCount": 41
     },
     {
       "name": "@ckeditor/ckeditor5-typing",

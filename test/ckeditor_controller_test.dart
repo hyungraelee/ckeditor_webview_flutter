@@ -82,6 +82,7 @@ void main() {
     expect(session.options!['customCss'], css);
     expect(session.options!['licenseKey'], 'runtime-key');
     expect(session.options!['toolbarItems'], ['bold', '|', 'sourceEditing']);
+    expect(session.options!['enableTables'], false);
     session.ready();
     await controller.setHtml(html);
     expect(session.commands.single.$2, [html]);
@@ -99,6 +100,17 @@ void main() {
       expect(controller.cachedHtml, session.html);
     });
   }
+
+  test('table opt-in is transmitted and resets on a new session', () async {
+    session.attach();
+    await session.initialize(enableTables: true);
+    expect(session.options!['enableTables'], true);
+    session.ready();
+    controller.detach(session.owner);
+    final replacement = EditorSession(controller)..attach();
+    await replacement.initialize();
+    expect(replacement.options!['enableTables'], false);
+  });
 
   test('a failed command reports its error and does not block the queue',
       () async {
@@ -347,13 +359,17 @@ class EditorSession {
     );
   }
 
-  Future<void> initialize({Map<String, Object?>? config, String? customCss}) =>
+  Future<void> initialize(
+          {Map<String, Object?>? config,
+          String? customCss,
+          bool enableTables = false}) =>
       controller.initialize(
         owner,
         readOnly: false,
         changeDebounce: const Duration(milliseconds: 300),
         autoHeight: false,
         minHeight: 300,
+        enableTables: enableTables,
         toolbarItems: const ['bold', '|', 'sourceEditing'],
         config: config,
         customCss: customCss,

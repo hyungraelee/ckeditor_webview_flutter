@@ -18,6 +18,11 @@ non-empty CSS; unchanged compatible assets remain usable without it. Styling
 is supplied at runtime, not stored in the npm lock, and is not part of saved
 document HTML. See the package README for CSS cascade and resource paths.
 
+Generated assets advertise `supportsTables: true` for `enableTables` and the
+`insertTable` button. Rebuild older assets before enabling tables. The disabled
+default remains compatible with older assets. Table and TableToolbar are only
+activated when the widget explicitly enables tables.
+
 The builder accepts stable numeric npm requests across major versions:
 `41.4.1`, `^43.0.0`, `~44.0.0`, `48.x`, and `48.5.x`, for example. Tags, URLs,
 prereleases, and compound ranges are not accepted. There is no major-version

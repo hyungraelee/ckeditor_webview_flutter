@@ -23,6 +23,7 @@ class CkEditorWebView extends StatefulWidget {
     required this.controller,
     this.initialHtml = '',
     this.readOnly = false,
+    this.enableTables = false,
     this.toolbarItems,
     this.config,
     this.customCss,
@@ -51,6 +52,14 @@ class CkEditorWebView extends StatefulWidget {
   final String initialHtml;
   final bool readOnly;
 
+  /// Enables table insertion/editing and supported table HTML. Defaults to false,
+  /// preserving the existing plugins, toolbar, and unsupported-table conversion.
+  /// When true, the default toolbar adds insertTable; custom [toolbarItems] must
+  /// include it explicitly. Row/column and merge/split tools appear inside tables.
+  /// Applies on creation/retry, like [config]. Regenerate older [editorAsset]
+  /// builds before enabling tables. Table/cell styling and resizing are excluded.
+  final bool enableTables;
+
   /// Toolbar buttons in display order, with `'|'` as a group separator.
   ///
   /// Supported item names (case-sensitive):
@@ -69,12 +78,13 @@ class CkEditorWebView extends StatefulWidget {
   /// - `'outdent'`, `'indent'`: decrease and increase indentation.
   /// - `'undo'`, `'redo'`: undo and redo editing commands.
   /// - `'link'`: insert, edit, or remove a hyperlink using CKEditor's link UI.
+  /// - `'insertTable'`: insert a table; requires [enableTables].
   /// - `'|'`: group separator; CKEditor cleans up redundant separators.
   ///
   /// For example: `const ['heading', '|', 'bold', 'italic', '|', 'sourceEditing']`.
   /// Null uses the package's default toolbar; an empty list shows no buttons.
   /// Items that overflow a narrow screen remain in CKEditor's grouping menu.
-  /// Images, tables, custom buttons, and the `'-'` line break are not supported.
+  /// Images, custom buttons, and the `'-'` line break are not supported.
   /// Invalid names are reported through [onError].
   ///
   /// Hiding a button keeps its plugin enabled, preserving supported HTML.
@@ -428,6 +438,11 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
             'Generated asset does not support custom CSS. Rebuild it.',
           );
         }
+        if (widget.enableTables && info['supportsTables'] != true) {
+          throw const FormatException(
+            'Generated asset does not support tables. Rebuild it.',
+          );
+        }
       } catch (error) {
         if (_isCurrent(owner)) {
           controller.reportError(
@@ -481,6 +496,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
       changeDebounce: widget.changeDebounce,
       autoHeight: widget.autoHeight,
       minHeight: widget.minHeight,
+      enableTables: widget.enableTables,
       uiLanguage: uiLanguage,
       toolbarItems: widget.toolbarItems,
       config: widget.config,

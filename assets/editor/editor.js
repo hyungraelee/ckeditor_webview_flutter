@@ -23,6 +23,7 @@
     'SpecialCharacters', 'SpecialCharactersEssentials',
     'Alignment', 'Indent', 'IndentBlock', 'Link', 'List'
   ]);
+  const TABLE_PLUGINS = ['Table', 'TableToolbar'];
   // Matches the supplied web toolbar. Overflow stays in CKEditor's More menu.
   const TOOLBAR = Object.freeze([
     'heading', '|', 'sourceEditing', '|',
@@ -32,7 +33,7 @@
     'horizontalLine', 'showBlocks', 'specialCharacters', '|',
     'alignment', 'outdent', 'indent'
   ]);
-  const SUPPORTED_TOOLBAR_ITEMS = new Set([...TOOLBAR, 'undo', 'redo', 'link', 'bulletedList', 'numberedList']);
+  const SUPPORTED_TOOLBAR_ITEMS = new Set([...TOOLBAR, 'undo', 'redo', 'link', 'bulletedList', 'numberedList', 'insertTable']);
   // Only configure features already included in both engine build recipes.
   const SUPPORTED_CONFIG_KEYS = new Set([
     'heading', 'fontFamily', 'fontSize', 'fontColor', 'fontBackgroundColor',
@@ -136,6 +137,8 @@
       }
       // Contextual balloons live outside editorElement, unlike toolbar menus.
       const captureGestures = !!editor.plugins.get('ContextualBalloon').visibleView ||
+        (editor.plugins.has('TableSelection') &&
+          !!editor.plugins.get('TableSelection').getSelectedTableCells()) ||
         !!editorElement.querySelector('[aria-expanded="true"]') ||
         !!(inEditor && !selection.isCollapsed);
       const data = {
@@ -209,13 +212,14 @@
     return editor;
   }
 
-  function getToolbarItems(items) {
-    if (items == null) return [...TOOLBAR];
+  function getToolbarItems(items, enableTables) {
+    if (items == null) return enableTables ? [...TOOLBAR, '|', 'insertTable'] : [...TOOLBAR];
     if (!Array.isArray(items)) {
       throw bridgeError('invalid_toolbar_items', 'toolbarItems must be an array or null.');
     }
     const unsupported = items.filter(item =>
-      typeof item !== 'string' || !SUPPORTED_TOOLBAR_ITEMS.has(item));
+      typeof item !== 'string' || !SUPPORTED_TOOLBAR_ITEMS.has(item) ||
+      (item === 'insertTable' && !enableTables));
     if (unsupported.length) {
       throw bridgeError('invalid_toolbar_items',
         `Unsupported toolbar items: ${JSON.stringify(unsupported)}.`);
@@ -285,7 +289,12 @@
       if (!bundle || !bundle.ClassicEditor) {
         throw bridgeError('bundle_load_failed', 'Local CKEditor bundle is unavailable.');
       }
-      const missing = PLUGINS.filter(name => !bundle[name]);
+      const enableTables = options.enableTables ?? false;
+      if (typeof enableTables !== 'boolean') {
+        throw bridgeError('invalid_argument', 'enableTables must be a boolean.');
+      }
+      const plugins = enableTables ? [...PLUGINS, ...TABLE_PLUGINS] : PLUGINS;
+      const missing = plugins.filter(name => !bundle[name]);
       if (missing.length) {
         throw bridgeError('plugins_missing', `Missing plugins: ${missing.join(', ')}`);
       }
@@ -296,7 +305,7 @@
       const minHeight = options.minHeight ?? 300;
       const uiLanguage = options.uiLanguage ?? 'en';
       const licenseKey = options.licenseKey;
-      const toolbarItems = getToolbarItems(options.toolbarItems);
+      const toolbarItems = getToolbarItems(options.toolbarItems, enableTables);
       const featureConfig = getFeatureConfig(options.config);
       if (typeof initialHtml !== 'string' || typeof readOnly !== 'boolean' ||
           !Number.isInteger(debounceMs) || debounceMs < 0 ||
@@ -310,6 +319,7 @@
       }
       changeDebounceMs = debounceMs;
       autoHeight = expand;
+      document.documentElement.classList.toggle('editor-tables', enableTables);
       document.documentElement.classList.toggle('editor-auto-height', expand);
       document.documentElement.style.setProperty('--editor-min-height', `${minHeight}px`);
       // HTML goes through the CKEditor model; never assign it to innerHTML.
@@ -317,9 +327,12 @@
         ...featureConfig,
         initialData: initialHtml,
         language: { ui: uiLanguage, content: 'en' },
-        plugins: PLUGINS.map(name => bundle[name]),
+        plugins: plugins.map(name => bundle[name]),
         toolbar: { items: toolbarItems, shouldNotGroupWhenFull: false }
       };
+      if (enableTables) {
+        config.table = { contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells'] };
+      }
       // Modern installations receive translation objects through configuration.
       // The legacy default bundle continues using its global translation lookup.
       if (window.CKEDITOR_BUNDLE_INFO?.translationFormat === 'umd' &&
