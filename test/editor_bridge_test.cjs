@@ -33,6 +33,18 @@ test('getHtml reads current source editing before the change debounce fires', as
   assert.deepEqual(h.messages.at(-1), { type: 'change', data: { html: '<p>Latest source</p>' } });
 });
 
+test('statistics stay disabled by default, including after HTML changes', async t => {
+  // The fixture has no model traversal API, so accidental statistics work fails.
+  const h = createHarness();
+  t.after(() => h.destroy());
+  await h.initialize();
+  assert.equal(h.invoke('getContentStats').error.code, 'content_stats_disabled');
+  h.edit('<p>Text without statistics</p>');
+  h.advance(300);
+  assert.deepEqual(h.messages.map(event => event.type), ['ready', 'change']);
+  assert.equal(h.invoke('getHtml').data, '<p>Text without statistics</p>');
+});
+
 test('setHtml exits source mode so stale textarea data cannot overwrite it', async t => {
   const h = createHarness();
   t.after(() => h.destroy());
@@ -217,7 +229,8 @@ test('invalid toolbar, CSS and activation fail through the error channel', async
     [{ customCss: {} }, 'invalid_custom_css'],
     [{ licenseKey: '  ' }, 'invalid_license_key'],
     [{ enableTables: 'true' }, 'invalid_argument'],
-    [{ toolbarItems: ['insertTable'] }, 'invalid_toolbar_items']
+    [{ toolbarItems: ['insertTable'] }, 'invalid_toolbar_items'],
+    [{ enableContentStats: 'true' }, 'invalid_argument']
   ]) {
     const h = createHarness();
     t.after(() => h.destroy());

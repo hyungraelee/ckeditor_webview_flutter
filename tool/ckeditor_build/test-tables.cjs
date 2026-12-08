@@ -85,6 +85,26 @@ test('real CKEditor opt-in table editing', { timeout: 60000 }, async t => {
     assert.equal(await invoke(page, 'getHtml'), normalized.replace('A', '한국어'));
   });
 
+  await t.test('table editing and source edits update optional content statistics', async t => {
+    const page = await editor(t, { enableContentStats: true, initialHtml: tableHtml, changeDebounceMs: 0 });
+    const initial = await invoke(page, 'getContentStats');
+    assert.equal(initial.isEmpty, false);
+    for (const text of ['A', 'B', 'C', 'D']) assert.ok(initial.text.includes(text));
+    await page.locator('.ck-content td').first().click();
+    await page.keyboard.type('New');
+    await page.waitForFunction(() => window.testMessages.some(event =>
+      event.type === 'contentStats' && event.data.text.includes('New')));
+    assert.match(await invoke(page, 'getHtml'), /<td>[^<]*New[^<]*<\/td>/);
+    await page.getByRole('button', { name: /^Source(?: editing)?$/ }).click();
+    await page.locator('.ck-source-editing-area textarea').fill(tableHtml.replace('A', '한국어'));
+    const updated = await invoke(page, 'getContentStats');
+    assert.ok(updated.text.includes('한국어'));
+    assert.equal(updated.isEmpty, false);
+    assert.match(await invoke(page, 'getHtml'), /<td>한국어<\/td>/);
+    await invoke(page, 'clear');
+    assert.deepEqual(await invoke(page, 'getContentStats'), { text: '', isEmpty: true });
+  });
+
   await t.test('the enabled default toolbar exposes insertion through narrow-screen overflow', async t => {
     const page = await editor(t, { toolbarItems: null });
     await page.locator('.ck-toolbar__grouped-dropdown > button').click();

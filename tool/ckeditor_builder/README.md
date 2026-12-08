@@ -23,6 +23,11 @@ Generated assets advertise `supportsTables: true` for `enableTables` and the
 default remains compatible with older assets. Table and TableToolbar are only
 activated when the widget explicitly enables tables.
 
+Generated assets advertise `supportsContentStats: true` for optional model text,
+character counts, and empty-content validation. Regenerate older assets before
+setting `enableContentStats: true`; they remain usable with the disabled default.
+No additional engine plugin is required for statistics.
+
 The builder accepts stable numeric npm requests across major versions:
 `41.4.1`, `^43.0.0`, `~44.0.0`, `48.x`, and `48.5.x`, for example. Tags, URLs,
 prereleases, and compound ranges are not accepted. There is no major-version
