@@ -82,6 +82,7 @@ void main() {
     expect(session.options!['customCss'], css);
     expect(session.options!['licenseKey'], 'runtime-key');
     expect(session.options!['toolbarItems'], ['bold', '|', 'sourceEditing']);
+    expect(session.options!['enableTables'], false);
     expect(session.options!['enableContentStats'], false);
     session.ready();
     await controller.setHtml(html);
@@ -100,6 +101,20 @@ void main() {
       expect(controller.cachedHtml, session.html);
     });
   }
+
+  test('table and statistics opt-ins coexist and reset on a new session',
+      () async {
+    session.attach();
+    await session.initialize(enableTables: true, enableContentStats: true);
+    expect(session.options!['enableTables'], true);
+    expect(session.options!['enableContentStats'], true);
+    session.ready();
+    controller.detach(session.owner);
+    final replacement = EditorSession(controller)..attach();
+    await replacement.initialize();
+    expect(replacement.options!['enableTables'], false);
+    expect(replacement.options!['enableContentStats'], false);
+  });
 
   test('content statistics count Unicode graphemes and preserve whitespace',
       () {
@@ -473,6 +488,7 @@ class EditorSession {
   Future<void> initialize(
           {Map<String, Object?>? config,
           String? customCss,
+          bool enableTables = false,
           bool enableContentStats = false}) =>
       controller.initialize(
         owner,
@@ -480,6 +496,7 @@ class EditorSession {
         changeDebounce: const Duration(milliseconds: 300),
         autoHeight: false,
         minHeight: 300,
+        enableTables: enableTables,
         enableContentStats: enableContentStats,
         toolbarItems: const ['bold', '|', 'sourceEditing'],
         config: config,

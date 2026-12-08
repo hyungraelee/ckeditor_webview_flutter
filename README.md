@@ -162,13 +162,14 @@ buttons. Supported names are `heading`, `sourceEditing`, `bold`, `italic`,
 `underline`, `strikethrough`, `fontFamily`, `fontSize`, `fontColor`,
 `fontBackgroundColor`, `highlight`, `subscript`, `superscript`, `horizontalLine`,
 `showBlocks`, `specialCharacters`, `alignment`, `outdent`, `indent`, `undo`,
-`redo`, `link`, `bulletedList`, `numberedList`, and the `|` group separator. The `toolbarItems` API documentation
+`redo`, `link`, `bulletedList`, `numberedList`, `insertTable` (requires
+`enableTables`), and the `|` group separator. The `toolbarItems` API documentation
 describes each item. Names are case-sensitive; unsupported names report
 `invalid_toolbar_items` through `onError`.
 
 Toolbar buttons still group into the overflow menu on narrow screens. Images,
-tables, custom buttons, and the `-` line break are not available in this API.
-Hiding buttons does not remove plugins or strip their supported HTML. The
+custom buttons, and the `-` line break are not available in this API.
+Hiding buttons does not remove enabled plugins or strip their supported HTML. The
 option is applied when the editor is created, including recreation/retry.
 Changes after initialization take effect on the next editor creation. Treat
 supplied lists as immutable.
@@ -223,6 +224,37 @@ are not included. See CKEditor's [list documentation](https://ckeditor.com/docs/
 
 For generated `editorAsset` builds, update this package, run `flutter clean`,
 and rebuild before using the list buttons.
+
+### Tables
+
+Tables are disabled by default. Enable them explicitly on editor creation:
+
+```dart
+CkEditorWebView(
+  controller: editorController,
+  enableTables: true,
+  // Omit toolbarItems to append insertTable to the default toolbar.
+  toolbarItems: const ['insertTable', '|', 'bold', 'italic', '|', 'sourceEditing'],
+)
+```
+
+Select a grid size with the insert-table button. Inside a cell, the contextual
+toolbar offers row/column insertion, deletion, headers, and cell merge/split.
+Wide tables scroll horizontally inside the editor. Keyboard, selection, and
+scrolling still require validation on the application's target devices.
+
+With tables enabled, supported table HTML is retained even when `insertTable`
+is hidden. Output follows CKEditor's model and may normalize markup into
+`<figure class="table"><table>…</table></figure>`, including row/cell spans.
+Style properties, captions, and column resizing are not included. `config.table`
+and arbitrary HTML attributes are not exposed in this initial table API.
+
+With `enableTables: false`, no table plugins or table toolbar are activated;
+unsupported table input keeps its existing conversion to ordinary text/blocks.
+Requesting `insertTable` while tables are disabled reports `invalid_toolbar_items`.
+The flag controls activation and HTML support, not the packaged bundle size.
+Like `config`, it applies on creation/retry and does not change an open editor.
+After upgrading, regenerate older `editorAsset` builds before enabling tables.
 
 ## Feature configuration
 

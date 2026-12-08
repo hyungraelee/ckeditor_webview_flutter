@@ -163,6 +163,7 @@ class _EditorPageState extends State<EditorPage> {
                         'numberedList',
                         'outdent',
                         'indent',
+                        'insertTable',
                         '|',
                         'fontFamily',
                         'fontSize',
@@ -200,6 +201,7 @@ class _EditorPageState extends State<EditorPage> {
                 customCss: widget.autoHeight ? _customCss : null,
                 height: widget.autoHeight ? null : 360,
                 autoHeight: widget.autoHeight,
+                enableTables: widget.autoHeight,
                 minHeight: 360,
                 // Fixed height retains the disabled default.
                 enableContentStats: widget.autoHeight,

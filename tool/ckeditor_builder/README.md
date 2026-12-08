@@ -18,6 +18,11 @@ non-empty CSS; unchanged compatible assets remain usable without it. Styling
 is supplied at runtime, not stored in the npm lock, and is not part of saved
 document HTML. See the package README for CSS cascade and resource paths.
 
+Generated assets advertise `supportsTables: true` for `enableTables` and the
+`insertTable` button. Rebuild older assets before enabling tables. The disabled
+default remains compatible with older assets. Table and TableToolbar are only
+activated when the widget explicitly enables tables.
+
 Generated assets advertise `supportsContentStats: true` for optional model text,
 character counts, and empty-content validation. Regenerate older assets before
 setting `enableContentStats: true`; they remain usable with the disabled default.

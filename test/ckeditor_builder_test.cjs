@@ -105,6 +105,7 @@ test('generated HTML retains extracted bundle notices', t => {
     path.join(f.cache, 'dist/THIRD_PARTY_NOTICES.json'), 'utf8'));
   assert.ok(notices.some(entry => entry.text.includes('Fixture extracted copyright notice')));
   assert.match(f.html(), /Fixture extracted copyright notice/);
+  assert.match(f.html(), /"supportsTables":true/);
   assert.match(f.html(), /"supportsContentStats":true/);
 });
 
