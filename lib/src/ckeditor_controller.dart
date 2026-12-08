@@ -8,13 +8,22 @@ import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueChanged, VoidCallback;
 import 'package:meta/meta.dart' show internal;
 
+import 'ckeditor_content_stats.dart';
 import 'ckeditor_error.dart';
 
 /// Initialization and lifecycle state of a [CkEditorController].
 enum CkEditorState { notInitialized, loading, ready, error, disposed }
 
 /// The names match EVENT in assets/editor/editor.js.
-enum CkEditorEventType { ready, change, focus, blur, resize, error }
+enum CkEditorEventType {
+  ready,
+  change,
+  focus,
+  blur,
+  resize,
+  error,
+  contentStats
+}
 
 /// UI geometry only; it never changes the saved document HTML.
 typedef CkEditorLayout = ({
@@ -50,6 +59,7 @@ class CkEditorController extends ChangeNotifier {
   _EditorSession? _session;
   VoidCallback? _onReady;
   ValueChanged<String>? _onChanged;
+  ValueChanged<CkEditorContentStats>? _onContentStatsChanged;
   VoidCallback? _onFocus;
   VoidCallback? _onBlur;
   ValueChanged<CkEditorError>? _onError;
@@ -114,8 +124,30 @@ class CkEditorController extends ChangeNotifier {
 
   Future<void> clear() => setHtml('');
 
+  /// Reads current content statistics, including pending source edits.
+  /// Requires CkEditorWebView.enableContentStats; otherwise throws
+  /// `content_stats_disabled`. Change notifications may lag by changeDebounce.
+  Future<CkEditorContentStats> getContentStats() => _queue((session) async {
+        if (!session.enableContentStats) {
+          throw const CkEditorError(
+            code: 'content_stats_disabled',
+            message: 'Enable content statistics on editor creation.',
+          );
+        }
+        final data = await _send(session, 'getContentStats');
+        try {
+          return _decodeContentStats(data);
+        } on FormatException catch (error) {
+          throw CkEditorError(
+            code: 'invalid_bridge_result',
+            message: 'The editor returned invalid content statistics.',
+            cause: error,
+          );
+        }
+      });
+
   // These binding methods are only for CkEditorWebView. The using screen should
-  // access the five HTML/editing APIs above, without managing JavaScript.
+  // access the public APIs above, without managing JavaScript.
   @internal
   void attach({
     required Object owner,
@@ -123,6 +155,7 @@ class CkEditorController extends ChangeNotifier {
     required String initialHtml,
     VoidCallback? onReady,
     ValueChanged<String>? onChanged,
+    ValueChanged<CkEditorContentStats>? onContentStatsChanged,
     VoidCallback? onFocus,
     VoidCallback? onBlur,
     ValueChanged<CkEditorError>? onError,
@@ -139,6 +172,7 @@ class CkEditorController extends ChangeNotifier {
     _cachedHtml ??= initialHtml;
     _onReady = onReady;
     _onChanged = onChanged;
+    _onContentStatsChanged = onContentStatsChanged;
     _onFocus = onFocus;
     _onBlur = onBlur;
     _onError = onError;
@@ -165,6 +199,7 @@ class CkEditorController extends ChangeNotifier {
     required Duration changeDebounce,
     required bool autoHeight,
     required double minHeight,
+    bool enableContentStats = false,
     String uiLanguage = 'en',
     List<String>? toolbarItems,
     Map<String, Object?>? config,
@@ -179,12 +214,14 @@ class CkEditorController extends ChangeNotifier {
     }
     try {
       _validateConfigValue(config, HashSet<Object>.identity());
+      session.enableContentStats = enableContentStats;
       final options = jsonEncode({
         'initialHtml': _cachedHtml ?? '',
         'readOnly': readOnly,
         'changeDebounceMs': changeDebounce.inMilliseconds,
         'autoHeight': autoHeight,
         'minHeight': minHeight,
+        'enableContentStats': enableContentStats,
         'uiLanguage': uiLanguage,
         'toolbarItems': toolbarItems,
         'config': config,
@@ -225,6 +262,7 @@ class CkEditorController extends ChangeNotifier {
     String? html;
     CkEditorError? eventError;
     CkEditorLayout? layout;
+    CkEditorContentStats? stats;
     try {
       final json = jsonDecode(message);
       if (json is! Map<String, dynamic> || json['type'] is! String) {
@@ -237,6 +275,9 @@ class CkEditorController extends ChangeNotifier {
           throw const FormatException('Invalid change event.');
         }
         html = data['html'] as String;
+      } else if (type == CkEditorEventType.contentStats) {
+        if (!_session!.enableContentStats) return;
+        stats = _decodeContentStats(json['data']);
       } else if (type == CkEditorEventType.error) {
         eventError = _decodeError(json['data']);
       } else if (type == CkEditorEventType.resize) {
@@ -296,6 +337,8 @@ class CkEditorController extends ChangeNotifier {
         if (isReady) _onBlur?.call();
       case CkEditorEventType.resize:
         if (isReady) _onLayoutChanged?.call(layout!);
+      case CkEditorEventType.contentStats:
+        if (isReady) _onContentStatsChanged?.call(stats!);
       case CkEditorEventType.error:
         reportError(
           owner,
@@ -449,6 +492,7 @@ class CkEditorController extends ChangeNotifier {
     }
     _onReady = null;
     _onChanged = null;
+    _onContentStatsChanged = null;
     _onFocus = null;
     _onBlur = null;
     _onError = null;
@@ -483,6 +527,18 @@ class CkEditorController extends ChangeNotifier {
       ),
     );
     return completer;
+  }
+
+  static CkEditorContentStats _decodeContentStats(Object? data) {
+    if (data is! Map<String, dynamic> ||
+        data['text'] is! String ||
+        data['isEmpty'] is! bool) {
+      throw const FormatException('Invalid content statistics.');
+    }
+    return CkEditorContentStats(
+      text: data['text'] as String,
+      isEmpty: data['isEmpty'] as bool,
+    );
   }
 
   static CkEditorError _decodeError(Object? data) {
@@ -564,6 +620,7 @@ class _EditorSession {
   final Future<Object> Function(String) execute;
   final Set<Completer<Object>> _pending = {};
   CkEditorError? endError;
+  bool enableContentStats = false;
 
   Future<Object> run(String script, Duration timeout) async {
     if (endError case final error?) throw error;

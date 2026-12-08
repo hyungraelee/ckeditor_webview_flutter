@@ -7,12 +7,14 @@
     focus: 'focus',
     blur: 'blur',
     resize: 'resize',
+    contentStats: 'contentStats',
     error: 'error'
   });
   const READ_ONLY_LOCK = 'flutter';
   const DEFAULT_CHANGE_DEBOUNCE_MS = 300;
   const COMMAND_ERROR = Object.freeze({
     setHtml: 'set_data_failed', getHtml: 'get_data_failed',
+    getContentStats: 'get_content_stats_failed',
     setReadOnly: 'read_only_failed', focus: 'focus_failed', clear: 'set_data_failed'
   });
   const PLUGINS = Object.freeze([
@@ -80,6 +82,8 @@
   let changeTimer = null;
   let changeDebounceMs = DEFAULT_CHANGE_DEBOUNCE_MS;
   let lastEmittedHtml = '';
+  let enableContentStats = false;
+  let lastEmittedStats = null;
   let editorElement = null;
   let autoHeight = false;
   let layoutFrame = null;
@@ -228,6 +232,42 @@
     changeTimer = null;
   }
 
+  function readContentStats() {
+    const instance = requireEditor();
+    if (!enableContentStats) {
+      throw bridgeError('content_stats_disabled', 'Enable content statistics on editor creation.');
+    }
+    // Commit pending source edits without serializing the document HTML.
+    const source = instance.plugins.get('SourceEditing');
+    if (source.isSourceEditingMode) source.updateEditorData();
+    const model = instance.model;
+    const root = model.document.getRoot();
+    function textOf(item) {
+      if (item.is('$text')) return item.data;
+      if (item.is('element', 'softBreak')) return '\n';
+      const parts = [];
+      let previous = null;
+      for (const child of item.getChildren()) {
+        if (previous && (model.schema.isBlock(previous) || model.schema.isBlock(child))) {
+          parts.push('\n');
+        }
+        parts.push(textOf(child));
+        previous = child;
+      }
+      return parts.join('');
+    }
+    return { text: textOf(root), isEmpty: !model.hasContent(root, { ignoreWhitespaces: true }) };
+  }
+
+  function emitContentStats() {
+    if (!enableContentStats) return;
+    const stats = readContentStats();
+    if (stats.text !== lastEmittedStats?.text || stats.isEmpty !== lastEmittedStats?.isEmpty) {
+      lastEmittedStats = stats;
+      post(EVENT.contentStats, stats);
+    }
+  }
+
   function scheduleChange() {
     if (state !== 'ready') return;
     cancelChange();
@@ -240,6 +280,7 @@
           lastEmittedHtml = html;
           post(EVENT.change, { html });
         }
+        emitContentStats();
       } catch (error) {
         post(EVENT.error, errorData(error, 'get_data_failed'));
       }
@@ -293,6 +334,7 @@
       const readOnly = options.readOnly ?? false;
       const debounceMs = options.changeDebounceMs ?? DEFAULT_CHANGE_DEBOUNCE_MS;
       const expand = options.autoHeight ?? false;
+      const statsEnabled = options.enableContentStats ?? false;
       const minHeight = options.minHeight ?? 300;
       const uiLanguage = options.uiLanguage ?? 'en';
       const licenseKey = options.licenseKey;
@@ -301,7 +343,7 @@
       if (typeof initialHtml !== 'string' || typeof readOnly !== 'boolean' ||
           !Number.isInteger(debounceMs) || debounceMs < 0 ||
           typeof expand !== 'boolean' || !Number.isFinite(minHeight) || minHeight <= 0 ||
-          typeof uiLanguage !== 'string') {
+          typeof uiLanguage !== 'string' || typeof statsEnabled !== 'boolean') {
         throw bridgeError('invalid_argument', 'Invalid editor initialization options.');
       }
       if (licenseKey != null &&
@@ -310,6 +352,7 @@
       }
       changeDebounceMs = debounceMs;
       autoHeight = expand;
+      enableContentStats = statsEnabled;
       document.documentElement.classList.toggle('editor-auto-height', expand);
       document.documentElement.style.setProperty('--editor-min-height', `${minHeight}px`);
       // HTML goes through the CKEditor model; never assign it to innerHTML.
@@ -361,6 +404,7 @@
       editorElement.addEventListener('input', onSourceInput);
       state = 'ready';
       post(EVENT.ready);
+      emitContentStats();
       startLayout();
     } catch (error) {
       if (state === 'disposed') return;
@@ -391,6 +435,7 @@
     getHtml() {
       return requireEditor().getData();
     },
+    getContentStats: readContentStats,
     setReadOnly,
     focus() {
       const instance = requireEditor();

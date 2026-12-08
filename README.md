@@ -106,6 +106,44 @@ delegate a URL to an external browser if desired.
 Package error messages are English diagnostics. Use `CkEditorError.code` to
 select localized messages in your `errorBuilder` or error reporting.
 
+## Optional content statistics
+
+Statistics are disabled by default. Enable them to receive the initial snapshot
+after `onReady` and subsequent updates using `changeDebounce`:
+
+```dart
+CkEditorWebView(
+  controller: editorController,
+  enableContentStats: true,
+  onContentStatsChanged: (stats) {
+    // Render a Flutter counter or update form validation.
+    print('${stats.characterCount} characters; empty: ${stats.isEmpty}');
+  },
+)
+
+// Read current statistics explicitly before validating/submitting a form.
+final stats = await editorController.getContentStats();
+```
+
+`CkEditorContentStats.text` is derived from the CKEditor model, with line breaks
+between blocks and for soft breaks. It excludes HTML tags, list markers, and
+non-text objects. `characterCount` counts Unicode grapheme clusters, including
+spaces and line breaks; a compound emoji counts as one character. `isEmpty`
+ignores whitespace and empty blocks but recognizes a horizontal rule as content,
+even when the text has zero characters.
+
+Updates are deduplicated by text and empty-content state, so changing formatting
+alone does not emit another statistics event. `getContentStats()` synchronizes
+pending source edits before reading the model; unsupported source HTML follows
+CKEditor's existing normalization rules. It throws `content_stats_disabled`
+unless the option was enabled when the editor was created.
+
+The disabled default does not calculate statistics or send statistics events.
+The package adds no counter UI or character limit; applications choose their
+own display and validation. Continue using `getHtml()` for saved content.
+Like `config`, the option applies on creation/retry, not to an already open
+editor. Regenerate older `editorAsset` builds before enabling statistics.
+
 ## Toolbar
 
 Set `toolbarItems` to choose buttons, order them, and separate groups:
