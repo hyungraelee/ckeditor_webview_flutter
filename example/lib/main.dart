@@ -93,6 +93,7 @@ class _EditorPageState extends State<EditorPage> {
   final _controller = CkEditorController();
   bool _busy = false;
   String? _htmlOutput;
+  CkEditorContentStats? _contentStats;
 
   @override
   void initState() {
@@ -162,6 +163,7 @@ class _EditorPageState extends State<EditorPage> {
                         'numberedList',
                         'outdent',
                         'indent',
+                        'insertTable',
                         '|',
                         'fontFamily',
                         'fontSize',
@@ -199,8 +201,19 @@ class _EditorPageState extends State<EditorPage> {
                 customCss: widget.autoHeight ? _customCss : null,
                 height: widget.autoHeight ? null : 360,
                 autoHeight: widget.autoHeight,
+                enableTables: widget.autoHeight,
                 minHeight: 360,
+                // Fixed height retains the disabled default.
+                enableContentStats: widget.autoHeight,
+                onContentStatsChanged: (stats) {
+                  setState(() => _contentStats = stats);
+                },
               ),
+              if (widget.autoHeight && _contentStats != null) ...[
+                const SizedBox(height: 8),
+                Text('${_contentStats!.characterCount} characters · '
+                    '${_contentStats!.isEmpty ? 'Empty content' : 'Content entered'}'),
+              ],
               const SizedBox(height: 16),
               Align(
                 alignment: Alignment.centerLeft,

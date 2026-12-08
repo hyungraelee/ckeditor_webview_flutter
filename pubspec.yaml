@@ -1,6 +1,6 @@
 name: ckeditor_webview_flutter
 description: Embed CKEditor 5 in Flutter using bundled local WebView assets, with an HTML controller, source editing, and optional automatic height.
-version: 0.2.0
+version: 0.3.0
 repository: https://github.com/hyungraelee/ckeditor_webview_flutter
 issue_tracker: https://github.com/hyungraelee/ckeditor_webview_flutter/issues
 
@@ -9,6 +9,7 @@ environment:
   flutter: '>=3.27.0'
 
 dependencies:
+  characters: ^1.3.0
   flutter:
     sdk: flutter
   meta: ^1.15.0

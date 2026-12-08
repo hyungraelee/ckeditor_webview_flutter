@@ -66,3 +66,16 @@ html.editor-auto-height body,
 .editor-auto-height #editor-container .ck-source-editing-area textarea {
   overflow: hidden;
 }
+
+/* Wide tables scroll within the editor instead of widening/clipping the page. */
+.editor-tables #editor-container .ck-content .table {
+  display: block;
+  max-width: 100%;
+}
+
+/* Keep widget handles and paragraph-insertion buttons outside the scroller. */
+.editor-tables #editor-container .ck-content .table > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}

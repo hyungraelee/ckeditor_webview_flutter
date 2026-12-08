@@ -21,7 +21,7 @@ Requires Flutter **3.27.0+** and Dart **3.6.0+** on Android or iOS.
 
 ```yaml
 dependencies:
-  ckeditor_webview_flutter: ^0.2.0
+  ckeditor_webview_flutter: ^0.3.0
 ```
 
 Run `flutter pub get`. Package assets are registered automatically; there is
@@ -106,6 +106,44 @@ delegate a URL to an external browser if desired.
 Package error messages are English diagnostics. Use `CkEditorError.code` to
 select localized messages in your `errorBuilder` or error reporting.
 
+## Optional content statistics
+
+Statistics are disabled by default. Enable them to receive the initial snapshot
+after `onReady` and subsequent updates using `changeDebounce`:
+
+```dart
+CkEditorWebView(
+  controller: editorController,
+  enableContentStats: true,
+  onContentStatsChanged: (stats) {
+    // Render a Flutter counter or update form validation.
+    print('${stats.characterCount} characters; empty: ${stats.isEmpty}');
+  },
+)
+
+// Read current statistics explicitly before validating/submitting a form.
+final stats = await editorController.getContentStats();
+```
+
+`CkEditorContentStats.text` is derived from the CKEditor model, with line breaks
+between blocks and for soft breaks. It excludes HTML tags, list markers, and
+non-text objects. `characterCount` counts Unicode grapheme clusters, including
+spaces and line breaks; a compound emoji counts as one character. `isEmpty`
+ignores whitespace and empty blocks but recognizes a horizontal rule as content,
+even when the text has zero characters.
+
+Updates are deduplicated by text and empty-content state, so changing formatting
+alone does not emit another statistics event. `getContentStats()` synchronizes
+pending source edits before reading the model; unsupported source HTML follows
+CKEditor's existing normalization rules. It throws `content_stats_disabled`
+unless the option was enabled when the editor was created.
+
+The disabled default does not calculate statistics or send statistics events.
+The package adds no counter UI or character limit; applications choose their
+own display and validation. Continue using `getHtml()` for saved content.
+Like `config`, the option applies on creation/retry, not to an already open
+editor. Regenerate older `editorAsset` builds before enabling statistics.
+
 ## Toolbar
 
 Set `toolbarItems` to choose buttons, order them, and separate groups:
@@ -124,13 +162,14 @@ buttons. Supported names are `heading`, `sourceEditing`, `bold`, `italic`,
 `underline`, `strikethrough`, `fontFamily`, `fontSize`, `fontColor`,
 `fontBackgroundColor`, `highlight`, `subscript`, `superscript`, `horizontalLine`,
 `showBlocks`, `specialCharacters`, `alignment`, `outdent`, `indent`, `undo`,
-`redo`, `link`, `bulletedList`, `numberedList`, and the `|` group separator. The `toolbarItems` API documentation
+`redo`, `link`, `bulletedList`, `numberedList`, `insertTable` (requires
+`enableTables`), and the `|` group separator. The `toolbarItems` API documentation
 describes each item. Names are case-sensitive; unsupported names report
 `invalid_toolbar_items` through `onError`.
 
 Toolbar buttons still group into the overflow menu on narrow screens. Images,
-tables, custom buttons, and the `-` line break are not available in this API.
-Hiding buttons does not remove plugins or strip their supported HTML. The
+custom buttons, and the `-` line break are not available in this API.
+Hiding buttons does not remove enabled plugins or strip their supported HTML. The
 option is applied when the editor is created, including recreation/retry.
 Changes after initialization take effect on the next editor creation. Treat
 supplied lists as immutable.
@@ -185,6 +224,37 @@ are not included. See CKEditor's [list documentation](https://ckeditor.com/docs/
 
 For generated `editorAsset` builds, update this package, run `flutter clean`,
 and rebuild before using the list buttons.
+
+### Tables
+
+Tables are disabled by default. Enable them explicitly on editor creation:
+
+```dart
+CkEditorWebView(
+  controller: editorController,
+  enableTables: true,
+  // Omit toolbarItems to append insertTable to the default toolbar.
+  toolbarItems: const ['insertTable', '|', 'bold', 'italic', '|', 'sourceEditing'],
+)
+```
+
+Select a grid size with the insert-table button. Inside a cell, the contextual
+toolbar offers row/column insertion, deletion, headers, and cell merge/split.
+Wide tables scroll horizontally inside the editor. Keyboard, selection, and
+scrolling still require validation on the application's target devices.
+
+With tables enabled, supported table HTML is retained even when `insertTable`
+is hidden. Output follows CKEditor's model and may normalize markup into
+`<figure class="table"><table>…</table></figure>`, including row/cell spans.
+Style properties, captions, and column resizing are not included. `config.table`
+and arbitrary HTML attributes are not exposed in this initial table API.
+
+With `enableTables: false`, no table plugins or table toolbar are activated;
+unsupported table input keeps its existing conversion to ordinary text/blocks.
+Requesting `insertTable` while tables are disabled reports `invalid_toolbar_items`.
+The flag controls activation and HTML support, not the packaged bundle size.
+Like `config`, it applies on creation/retry and does not change an open editor.
+After upgrading, regenerate older `editorAsset` builds before enabling tables.
 
 ## Feature configuration
 
@@ -450,10 +520,10 @@ the corresponding source for the distributed version, including modifications
 and build inputs. App distributors are responsible for their app-specific source
 and notice requirements.
 
-Bundled-editor source downloads for package **0.2.0**:
+Bundled-editor source downloads for package **0.3.0**:
 
-- [Source archive](https://github.com/hyungraelee/ckeditor_webview_flutter/releases/download/v0.2.0/ckeditor_webview_flutter-0.2.0-sources.tar.gz)
-- [SHA-256 checksum](https://github.com/hyungraelee/ckeditor_webview_flutter/releases/download/v0.2.0/ckeditor_webview_flutter-0.2.0-sources.tar.gz.sha256)
+- [Source archive](https://github.com/hyungraelee/ckeditor_webview_flutter/releases/download/v0.3.0/ckeditor_webview_flutter-0.3.0-sources.tar.gz)
+- [SHA-256 checksum](https://github.com/hyungraelee/ckeditor_webview_flutter/releases/download/v0.3.0/ckeditor_webview_flutter-0.3.0-sources.tar.gz.sha256)
 
 The archive contains the package sources, pinned upstream sources, notices, and
 offline rebuild inputs for the bundled 41.4.1 editor. It is a separate download

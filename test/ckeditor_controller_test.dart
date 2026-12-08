@@ -82,6 +82,8 @@ void main() {
     expect(session.options!['customCss'], css);
     expect(session.options!['licenseKey'], 'runtime-key');
     expect(session.options!['toolbarItems'], ['bold', '|', 'sourceEditing']);
+    expect(session.options!['enableTables'], false);
+    expect(session.options!['enableContentStats'], false);
     session.ready();
     await controller.setHtml(html);
     expect(session.commands.single.$2, [html]);
@@ -99,6 +101,140 @@ void main() {
       expect(controller.cachedHtml, session.html);
     });
   }
+
+  test('table and statistics opt-ins coexist and reset on a new session',
+      () async {
+    session.attach();
+    await session.initialize(enableTables: true, enableContentStats: true);
+    expect(session.options!['enableTables'], true);
+    expect(session.options!['enableContentStats'], true);
+    session.ready();
+    controller.detach(session.owner);
+    final replacement = EditorSession(controller)..attach();
+    await replacement.initialize();
+    expect(replacement.options!['enableTables'], false);
+    expect(replacement.options!['enableContentStats'], false);
+  });
+
+  test('content statistics count Unicode graphemes and preserve whitespace',
+      () {
+    final stats = CkEditorContentStats(
+      text: '한글 👨‍👩‍👧‍👦e\u0301\n',
+      isEmpty: false,
+    );
+    expect(stats.characterCount, 6);
+    expect(stats.text, '한글 👨‍👩‍👧‍👦e\u0301\n');
+    expect(CkEditorContentStats(text: '', isEmpty: false).isEmpty, false);
+  });
+
+  for (final quoted in [false, true]) {
+    test('current statistics decode ${quoted ? 'quoted' : 'plain'} responses',
+        () async {
+      session.attach();
+      await session.initialize(enableContentStats: true);
+      expect(session.options!['enableContentStats'], true);
+      session.ready();
+      session.respond = (_, __) {
+        final data = jsonEncode({
+          'ok': true,
+          'data': {'text': '새 본문 🙂', 'isEmpty': false},
+        });
+        return Future.value(quoted ? jsonEncode(data) : data);
+      };
+      final stats = await controller.getContentStats();
+      expect(stats.text, '새 본문 🙂');
+      expect(stats.characterCount, 6);
+      expect(stats.isEmpty, false);
+      expect(session.commands.single.$1, 'getContentStats');
+      expect(controller.cachedHtml, '<p>Seed</p>');
+    });
+  }
+
+  test('statistics callbacks require ready and ignore old/detached sessions',
+      () async {
+    session.attach();
+    await session.initialize(enableContentStats: true);
+    final data = {'text': '', 'isEmpty': true};
+    session.event('contentStats', data);
+    expect(session.stats, isEmpty);
+    session.ready();
+    session.event('contentStats', data);
+    expect(session.stats.single.isEmpty, true);
+    controller.detach(session.owner);
+    final replacement = EditorSession(controller)..attach();
+    await replacement.initialize(enableContentStats: true);
+    replacement.ready();
+    session.event('contentStats', {'text': 'Stale', 'isEmpty': false});
+    expect(session.stats.length, 1);
+    expect(replacement.stats, isEmpty);
+    replacement.event('contentStats', {'text': 'New', 'isEmpty': false});
+    expect(replacement.stats.single.text, 'New');
+    controller.dispose();
+    replacement.event('contentStats', data);
+    expect(replacement.stats.length, 1);
+  });
+
+  for (final data in [
+    null,
+    {'text': 7, 'isEmpty': true},
+    {'text': ''}
+  ]) {
+    test('invalid statistics payload $data reports a nonfatal error', () async {
+      session.attach();
+      await session.initialize(enableContentStats: true);
+      session.ready();
+      session.respond =
+          (_, __) => Future.value(jsonEncode({'ok': true, 'data': data}));
+      await expectLater(controller.getContentStats(),
+          throwsA(errorCode('invalid_bridge_result')));
+      session.event('contentStats', data);
+      expect(session.errors.last.code, 'invalid_json_message');
+      expect(session.stats, isEmpty);
+      expect(controller.isReady, true);
+    });
+  }
+
+  test('disabled statistics never call older bridges or deliver callbacks',
+      () async {
+    session.attach();
+    await session.initialize();
+    session.ready();
+    session.respond =
+        (command, _) => Future.value(jsonEncode(command == 'getContentStats'
+            ? {
+                'ok': false,
+                'error': {
+                  'code': 'invalid_command',
+                  'message': 'Unknown command in an older generated asset'
+                }
+              }
+            : {'ok': true, 'data': '<p>Available</p>'}));
+    await expectLater(controller.getContentStats(),
+        throwsA(errorCode('content_stats_disabled')));
+    expect(session.commands, isEmpty);
+    session.event('contentStats', {'text': 'Unexpected', 'isEmpty': false});
+    expect(session.stats, isEmpty);
+    expect(await controller.getHtml(), '<p>Available</p>');
+    expect(controller.isReady, true);
+  });
+
+  test('reattaching a controller resets statistics to the disabled default',
+      () async {
+    session.attach();
+    await session.initialize(enableContentStats: true);
+    session.ready();
+    session.event('contentStats', {'text': 'Previous', 'isEmpty': false});
+    expect(session.stats.single.text, 'Previous');
+    controller.detach(session.owner);
+    final replacement = EditorSession(controller)..attach();
+    await replacement.initialize();
+    replacement.ready();
+    replacement.event('contentStats', {'text': 'Unexpected', 'isEmpty': false});
+    expect(replacement.stats, isEmpty);
+    await expectLater(controller.getContentStats(),
+        throwsA(errorCode('content_stats_disabled')));
+    expect(replacement.commands, isEmpty);
+  });
 
   test('a failed command reports its error and does not block the queue',
       () async {
@@ -331,6 +467,7 @@ class EditorSession {
   final owner = Object();
   final commands = <(String, List<Object?>)>[];
   final errors = <CkEditorError>[];
+  final stats = <CkEditorContentStats>[];
   Map<String, dynamic>? options;
   String html = '';
   int destroyCalls = 0;
@@ -344,16 +481,23 @@ class EditorSession {
       execute: execute,
       initialHtml: initialHtml,
       onError: errors.add,
+      onContentStatsChanged: stats.add,
     );
   }
 
-  Future<void> initialize({Map<String, Object?>? config, String? customCss}) =>
+  Future<void> initialize(
+          {Map<String, Object?>? config,
+          String? customCss,
+          bool enableTables = false,
+          bool enableContentStats = false}) =>
       controller.initialize(
         owner,
         readOnly: false,
         changeDebounce: const Duration(milliseconds: 300),
         autoHeight: false,
         minHeight: 300,
+        enableTables: enableTables,
+        enableContentStats: enableContentStats,
         toolbarItems: const ['bold', '|', 'sourceEditing'],
         config: config,
         customCss: customCss,

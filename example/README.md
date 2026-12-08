@@ -62,9 +62,17 @@ device signing.
 - Automatic height includes bulleted/numbered list buttons and indent/outdent
   controls. Try switching the list type, nesting an item, and leaving an empty
   item with Enter. The sample lists remain in the fixed-height HTML as well.
+- Automatic height enables tables and includes an insert-table button. Insert a
+  grid and use the contextual toolbar inside a cell for rows, columns, headers,
+  and merge/split. Fixed height retains the disabled default. Check wide-table
+  scrolling and keyboard/selection behavior on the target device.
 - Edit the sample document and use **Get HTML** below the editor to read
   `getHtml()`. Selectable HTML appears below the button, including source-editing
   data. Scroll the page to view the full output.
+- Automatic height opts into content statistics and shows a Flutter character
+  counter and empty-content state. Fixed height leaves statistics disabled.
+  Spaces/newlines count; compound emoji count as one character. Clear the text
+  to check the empty state; a horizontal rule still counts as content.
 - Go back and open either mode again to check a fresh editor session. Each
   screen owns and disposes its controller. Content is not persisted on exit.
 

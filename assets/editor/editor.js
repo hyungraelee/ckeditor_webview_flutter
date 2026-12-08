@@ -7,12 +7,14 @@
     focus: 'focus',
     blur: 'blur',
     resize: 'resize',
+    contentStats: 'contentStats',
     error: 'error'
   });
   const READ_ONLY_LOCK = 'flutter';
   const DEFAULT_CHANGE_DEBOUNCE_MS = 300;
   const COMMAND_ERROR = Object.freeze({
     setHtml: 'set_data_failed', getHtml: 'get_data_failed',
+    getContentStats: 'get_content_stats_failed',
     setReadOnly: 'read_only_failed', focus: 'focus_failed', clear: 'set_data_failed'
   });
   const PLUGINS = Object.freeze([
@@ -23,6 +25,7 @@
     'SpecialCharacters', 'SpecialCharactersEssentials',
     'Alignment', 'Indent', 'IndentBlock', 'Link', 'List'
   ]);
+  const TABLE_PLUGINS = ['Table', 'TableToolbar'];
   // Matches the supplied web toolbar. Overflow stays in CKEditor's More menu.
   const TOOLBAR = Object.freeze([
     'heading', '|', 'sourceEditing', '|',
@@ -32,7 +35,7 @@
     'horizontalLine', 'showBlocks', 'specialCharacters', '|',
     'alignment', 'outdent', 'indent'
   ]);
-  const SUPPORTED_TOOLBAR_ITEMS = new Set([...TOOLBAR, 'undo', 'redo', 'link', 'bulletedList', 'numberedList']);
+  const SUPPORTED_TOOLBAR_ITEMS = new Set([...TOOLBAR, 'undo', 'redo', 'link', 'bulletedList', 'numberedList', 'insertTable']);
   // Only configure features already included in both engine build recipes.
   const SUPPORTED_CONFIG_KEYS = new Set([
     'heading', 'fontFamily', 'fontSize', 'fontColor', 'fontBackgroundColor',
@@ -80,6 +83,8 @@
   let changeTimer = null;
   let changeDebounceMs = DEFAULT_CHANGE_DEBOUNCE_MS;
   let lastEmittedHtml = '';
+  let enableContentStats = false;
+  let lastEmittedStats = null;
   let editorElement = null;
   let autoHeight = false;
   let layoutFrame = null;
@@ -136,6 +141,8 @@
       }
       // Contextual balloons live outside editorElement, unlike toolbar menus.
       const captureGestures = !!editor.plugins.get('ContextualBalloon').visibleView ||
+        (editor.plugins.has('TableSelection') &&
+          !!editor.plugins.get('TableSelection').getSelectedTableCells()) ||
         !!editorElement.querySelector('[aria-expanded="true"]') ||
         !!(inEditor && !selection.isCollapsed);
       const data = {
@@ -209,13 +216,14 @@
     return editor;
   }
 
-  function getToolbarItems(items) {
-    if (items == null) return [...TOOLBAR];
+  function getToolbarItems(items, enableTables) {
+    if (items == null) return enableTables ? [...TOOLBAR, '|', 'insertTable'] : [...TOOLBAR];
     if (!Array.isArray(items)) {
       throw bridgeError('invalid_toolbar_items', 'toolbarItems must be an array or null.');
     }
     const unsupported = items.filter(item =>
-      typeof item !== 'string' || !SUPPORTED_TOOLBAR_ITEMS.has(item));
+      typeof item !== 'string' || !SUPPORTED_TOOLBAR_ITEMS.has(item) ||
+      (item === 'insertTable' && !enableTables));
     if (unsupported.length) {
       throw bridgeError('invalid_toolbar_items',
         `Unsupported toolbar items: ${JSON.stringify(unsupported)}.`);
@@ -226,6 +234,42 @@
   function cancelChange() {
     clearTimeout(changeTimer);
     changeTimer = null;
+  }
+
+  function readContentStats() {
+    const instance = requireEditor();
+    if (!enableContentStats) {
+      throw bridgeError('content_stats_disabled', 'Enable content statistics on editor creation.');
+    }
+    // Commit pending source edits without serializing the document HTML.
+    const source = instance.plugins.get('SourceEditing');
+    if (source.isSourceEditingMode) source.updateEditorData();
+    const model = instance.model;
+    const root = model.document.getRoot();
+    function textOf(item) {
+      if (item.is('$text')) return item.data;
+      if (item.is('element', 'softBreak')) return '\n';
+      const parts = [];
+      let previous = null;
+      for (const child of item.getChildren()) {
+        if (previous && (model.schema.isBlock(previous) || model.schema.isBlock(child))) {
+          parts.push('\n');
+        }
+        parts.push(textOf(child));
+        previous = child;
+      }
+      return parts.join('');
+    }
+    return { text: textOf(root), isEmpty: !model.hasContent(root, { ignoreWhitespaces: true }) };
+  }
+
+  function emitContentStats() {
+    if (!enableContentStats) return;
+    const stats = readContentStats();
+    if (stats.text !== lastEmittedStats?.text || stats.isEmpty !== lastEmittedStats?.isEmpty) {
+      lastEmittedStats = stats;
+      post(EVENT.contentStats, stats);
+    }
   }
 
   function scheduleChange() {
@@ -240,6 +284,7 @@
           lastEmittedHtml = html;
           post(EVENT.change, { html });
         }
+        emitContentStats();
       } catch (error) {
         post(EVENT.error, errorData(error, 'get_data_failed'));
       }
@@ -285,7 +330,12 @@
       if (!bundle || !bundle.ClassicEditor) {
         throw bridgeError('bundle_load_failed', 'Local CKEditor bundle is unavailable.');
       }
-      const missing = PLUGINS.filter(name => !bundle[name]);
+      const enableTables = options.enableTables ?? false;
+      if (typeof enableTables !== 'boolean') {
+        throw bridgeError('invalid_argument', 'enableTables must be a boolean.');
+      }
+      const plugins = enableTables ? [...PLUGINS, ...TABLE_PLUGINS] : PLUGINS;
+      const missing = plugins.filter(name => !bundle[name]);
       if (missing.length) {
         throw bridgeError('plugins_missing', `Missing plugins: ${missing.join(', ')}`);
       }
@@ -293,15 +343,16 @@
       const readOnly = options.readOnly ?? false;
       const debounceMs = options.changeDebounceMs ?? DEFAULT_CHANGE_DEBOUNCE_MS;
       const expand = options.autoHeight ?? false;
+      const statsEnabled = options.enableContentStats ?? false;
       const minHeight = options.minHeight ?? 300;
       const uiLanguage = options.uiLanguage ?? 'en';
       const licenseKey = options.licenseKey;
-      const toolbarItems = getToolbarItems(options.toolbarItems);
+      const toolbarItems = getToolbarItems(options.toolbarItems, enableTables);
       const featureConfig = getFeatureConfig(options.config);
       if (typeof initialHtml !== 'string' || typeof readOnly !== 'boolean' ||
           !Number.isInteger(debounceMs) || debounceMs < 0 ||
           typeof expand !== 'boolean' || !Number.isFinite(minHeight) || minHeight <= 0 ||
-          typeof uiLanguage !== 'string') {
+          typeof uiLanguage !== 'string' || typeof statsEnabled !== 'boolean') {
         throw bridgeError('invalid_argument', 'Invalid editor initialization options.');
       }
       if (licenseKey != null &&
@@ -310,6 +361,8 @@
       }
       changeDebounceMs = debounceMs;
       autoHeight = expand;
+      document.documentElement.classList.toggle('editor-tables', enableTables);
+      enableContentStats = statsEnabled;
       document.documentElement.classList.toggle('editor-auto-height', expand);
       document.documentElement.style.setProperty('--editor-min-height', `${minHeight}px`);
       // HTML goes through the CKEditor model; never assign it to innerHTML.
@@ -317,9 +370,12 @@
         ...featureConfig,
         initialData: initialHtml,
         language: { ui: uiLanguage, content: 'en' },
-        plugins: PLUGINS.map(name => bundle[name]),
+        plugins: plugins.map(name => bundle[name]),
         toolbar: { items: toolbarItems, shouldNotGroupWhenFull: false }
       };
+      if (enableTables) {
+        config.table = { contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells'] };
+      }
       // Modern installations receive translation objects through configuration.
       // The legacy default bundle continues using its global translation lookup.
       if (window.CKEDITOR_BUNDLE_INFO?.translationFormat === 'umd' &&
@@ -361,6 +417,7 @@
       editorElement.addEventListener('input', onSourceInput);
       state = 'ready';
       post(EVENT.ready);
+      emitContentStats();
       startLayout();
     } catch (error) {
       if (state === 'disposed') return;
@@ -391,6 +448,7 @@
     getHtml() {
       return requireEditor().getData();
     },
+    getContentStats: readContentStats,
     setReadOnly,
     focus() {
       const instance = requireEditor();
