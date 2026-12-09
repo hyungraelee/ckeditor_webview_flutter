@@ -1,3 +1,12 @@
+## 0.3.1
+
+- Add optional content statistics through `enableContentStats`, `onContentStatsChanged`, and `CkEditorController.getContentStats()`, providing plain text, Unicode character counts, and empty-content validation, including pending source edits.
+- Add optional table insertion and editing through `enableTables`, with row/column controls, headers, cell merge/split, supported table HTML preservation, and horizontal scrolling for wide tables.
+
+Both features are disabled by default, preserving existing editor behavior.
+Regenerate custom `editorAsset` builds before enabling either feature. Table/cell
+styling, captions, and column resizing are not included.
+
 ## 0.3.0
 
 - Add optional content statistics through `enableContentStats`, `onContentStatsChanged`, and `CkEditorController.getContentStats()`, providing plain text, Unicode character counts, and empty-content validation, including pending source edits.

@@ -90,7 +90,7 @@ that the checkout is clean. It then:
 7. Retains available JSON verification reports as Actions artifacts for
    90 days. Source archives/checksums remain GitHub release assets.
 
-The source job uses macOS 14, Node 23.9.0 and npm 10.9.2 to preserve the existing
+The source job uses macOS 15, Node 23.9.0 and npm 10.9.2 to preserve the existing
 rebuild baseline. These versions are explicit; changing the baseline requires
 rebuild verification. The source cache is populated from pinned URLs and
 verified integrity records. Rebuilding the generated archive uses offline
@@ -109,6 +109,10 @@ inputs in a separate workspace and never rewrites the publication checkout.
   Dispatching on `main` is intentionally skipped. A direct version-tag push
   also works when it identifies the matching merged release PR.
 - Do not move or delete published tags to retry a failed deployment.
+- A retry uses the workflow stored at the original release ref. Updating a
+  retired runner label in a later commit does not repair an existing tag's
+  workflow. Preserve the tag and publish its exact checkout manually, or prepare
+  a new recovery version containing the supported runner configuration.
 
 ## Validation scope
 
