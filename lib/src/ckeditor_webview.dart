@@ -398,10 +398,15 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
               message: 'The local editor could not be loaded.',
               cause: error,
             );
-      if (identical(_attachedController, controller)) {
+      final attached = identical(_attachedController, controller);
+      if (!attached) setState(() => _setupError = editorError);
+      // Opening starts in initState or didUpdateWidget. Let a synchronous
+      // failure leave the build first, so the screen's callbacks can rebuild.
+      await Future<void>.value();
+      if (!_isCurrent(owner)) return;
+      if (attached) {
         controller.reportError(owner, editorError, fatal: true);
       } else {
-        setState(() => _setupError = editorError);
         widget.onError?.call(editorError);
       }
     }

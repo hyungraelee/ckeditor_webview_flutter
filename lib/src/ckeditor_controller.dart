@@ -46,6 +46,15 @@ class CkEditorController extends ChangeNotifier {
     }
   }
 
+  /// Error events that end the session even when the editor is already ready.
+  /// `editor_create_failed` can follow ready: starting layout or statistics is
+  /// part of creation, and the bridge destroys the editor when that fails.
+  static const _fatalEventCodes = {
+    'asset_load_failed',
+    'editor_create_failed',
+    'javascript_error',
+  };
+
   final Duration readyTimeout;
   final Duration commandTimeout;
 
@@ -57,6 +66,7 @@ class CkEditorController extends ChangeNotifier {
   Future<void> _commandTail = Future<void>.value();
   Timer? _readyTimer;
   _EditorSession? _session;
+  bool _notificationPending = false;
   VoidCallback? _onReady;
   ValueChanged<String>? _onChanged;
   ValueChanged<CkEditorContentStats>? _onContentStatsChanged;
@@ -189,7 +199,7 @@ class CkEditorController extends ChangeNotifier {
         fatal: true,
       );
     });
-    notifyListeners();
+    _notifyAfterBuild();
   }
 
   @internal
@@ -346,10 +356,7 @@ class CkEditorController extends ChangeNotifier {
           owner,
           eventError!,
           fatal: _state == CkEditorState.loading ||
-              const {
-                'asset_load_failed',
-                'javascript_error',
-              }.contains(eventError.code),
+              _fatalEventCodes.contains(eventError.code),
         );
     }
   }
@@ -383,7 +390,19 @@ class CkEditorController extends ChangeNotifier {
     _commandTail = Future<void>.value();
     _state = CkEditorState.notInitialized;
     _error = null;
-    notifyListeners();
+    _notifyAfterBuild();
+  }
+
+  /// The widget attaches and detaches from initState, didUpdateWidget, and
+  /// dispose, where listeners cannot rebuild. A microtask always runs after the
+  /// synchronous build, including the first one, which runs outside a frame.
+  void _notifyAfterBuild() {
+    if (_notificationPending) return;
+    _notificationPending = true;
+    scheduleMicrotask(() {
+      _notificationPending = false;
+      if (_state != CkEditorState.disposed) notifyListeners();
+    });
   }
 
   Future<T> _queue<T>(Future<T> Function(_EditorSession) action) {

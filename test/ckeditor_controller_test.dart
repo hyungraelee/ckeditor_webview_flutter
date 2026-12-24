@@ -376,6 +376,25 @@ void main() {
     expect(session.commands.map((command) => command.$1), ['getHtml']);
   });
 
+  test('only fatal error events end a ready session', () async {
+    session.attach();
+    session.ready();
+    session.event('error', {'code': 'get_data_failed', 'message': 'Retry it'});
+    expect(controller.state, CkEditorState.ready);
+
+    final response = Completer<Object>();
+    session.respond = (_, __) => response.future;
+    final read = expectLater(
+        controller.getHtml(), throwsA(errorCode('editor_create_failed')));
+    await flushQueue();
+    session.event(
+        'error', {'code': 'editor_create_failed', 'message': 'Late failure'});
+    await read;
+    expect(controller.state, CkEditorState.error);
+    await expectLater(
+        controller.getHtml(), throwsA(errorCode('editor_create_failed')));
+  });
+
   test('completed commands do not become failures when a session ends',
       () async {
     session.attach();
