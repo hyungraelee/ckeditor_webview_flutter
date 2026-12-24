@@ -101,13 +101,7 @@ class _EditorPageState extends State<EditorPage> {
     _controller.addListener(_onControllerChanged);
   }
 
-  void _onControllerChanged() {
-    // Initialization can notify while the child editor is being built.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() {});
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
+  void _onControllerChanged() => setState(() {});
 
   Future<void> _getHtml() async {
     setState(() => _busy = true);

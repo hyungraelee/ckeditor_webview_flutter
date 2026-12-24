@@ -240,6 +240,51 @@ void main() {
     await removeEditor(tester);
   });
 
+  editorTest('a listening screen can rebuild while the editor opens and closes',
+      (tester) async {
+    final states = <CkEditorState>[];
+    Widget listening({required bool showEditor}) => _ListeningScreen(
+          controller: controller,
+          onNotified: () => states.add(controller.state),
+          child: showEditor
+              ? CkEditorWebView(controller: controller)
+              : const SizedBox(),
+        );
+    await tester.pumpWidget(screen(listening(showEditor: true)));
+    expect(tester.takeException(), isNull);
+    expect(states, [CkEditorState.loading]);
+    await makeReady(tester);
+    expect(find.text('ready'), findsOneWidget);
+
+    // Only the editor is removed; the listening screen stays mounted.
+    await tester.pumpWidget(screen(listening(showEditor: false)));
+    expect(tester.takeException(), isNull);
+    await tester.pump();
+    expect(states.last, CkEditorState.notInitialized);
+    expect(find.text('notInitialized'), findsOneWidget);
+    await removeEditor(tester);
+  });
+
+  editorTest('onError can rebuild the screen when opening fails immediately',
+      (tester) async {
+    String? message;
+    await tester.pumpWidget(screen(StatefulBuilder(
+      builder: (context, setState) => Column(children: [
+        if (message != null) Text('Screen: $message'),
+        SafeArea(
+          child: CkEditorWebView(
+            controller: controller,
+            height: 200,
+            editorAsset: '../ckeditor.html',
+            onError: (error) => setState(() => message = error.code),
+          ),
+        ),
+      ]),
+    )));
+    await tester.pump();
+    expect(find.text('Screen: invalid_editor_asset'), findsOneWidget);
+  });
+
   group('generated assets', () {
     Map<String, Object?> info([String version = '41.4.1']) => {
           'protocol': 2,
@@ -430,3 +475,44 @@ void main() {
 /// real screens, so Flutter's build-phase checks see the editor's own parent.
 Widget screen(Widget child) =>
     MaterialApp(home: Material(child: SafeArea(child: child)));
+
+/// A screen that rebuilds from the controller, like one enabling a save button.
+class _ListeningScreen extends StatefulWidget {
+  const _ListeningScreen({
+    required this.controller,
+    required this.onNotified,
+    required this.child,
+  });
+
+  final CkEditorController controller;
+  final VoidCallback onNotified;
+  final Widget child;
+
+  @override
+  State<_ListeningScreen> createState() => _ListeningScreenState();
+}
+
+class _ListeningScreenState extends State<_ListeningScreen> {
+  void _rebuild() {
+    widget.onNotified();
+    setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_rebuild);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_rebuild);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        Text(widget.controller.state.name),
+        Expanded(child: SafeArea(child: widget.child)),
+      ]);
+}
