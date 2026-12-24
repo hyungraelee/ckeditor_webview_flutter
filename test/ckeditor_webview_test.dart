@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import 'package:ckeditor_webview_flutter/ckeditor_webview_flutter.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
@@ -116,6 +117,159 @@ void main() {
     // Once loaded, the same asset under another root is a different document.
     await expectBlocked(bundledDocument.replaceFirst('/app/', '/other/'));
     await removeEditor(tester);
+  });
+
+  editorTest('a foreign page is fatal and never initializes the bridge',
+      (tester) async {
+    const foreign = 'file:///app/flutter_assets/other.html';
+    final errors = <CkEditorError>[];
+    await tester.pumpWidget(
+        screen(CkEditorWebView(controller: controller, onError: errors.add)));
+    platform.current.startPage(foreign);
+    await tester.pump();
+    expect(errors.single.code, 'navigation_blocked');
+    expect(controller.state, CkEditorState.error);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+
+    // Finishing a foreign page must not count as loading the editor either.
+    platform.current
+      ..startPage(bundledDocument)
+      ..finishPage(foreign);
+    await tester.pump();
+    expect(platform.current.initializeCalls, 0);
+    platform.current.finishPage(bundledDocument);
+    await tester.pump();
+    expect(platform.current.initializeCalls, 1);
+    expect(errors, hasLength(1));
+    await removeEditor(tester);
+  });
+
+  editorTest('a repeated finish event initializes the bridge once',
+      (tester) async {
+    await tester.pumpWidget(screen(CkEditorWebView(controller: controller)));
+    platform.current.finishLoading();
+    platform.current.finishPage(bundledDocument);
+    await tester.pump();
+    platform.current.finishPage(bundledDocument);
+    await tester.pump();
+    expect(platform.current.initializeCalls, 1);
+    await removeEditor(tester);
+  });
+
+  editorTest('a document that cannot be loaded offers a retry', (tester) async {
+    final errors = <CkEditorError>[];
+    platform.loadError = StateError('Fixture failure');
+    await tester.pumpWidget(
+        screen(CkEditorWebView(controller: controller, onError: errors.add)));
+    await tester.pump();
+    expect(errors.single.code, 'webview_load_failed');
+    expect(errors.single.cause, platform.loadError);
+    platform.loadError = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await makeReady(tester);
+    expect(controller.isReady, true);
+    await removeEditor(tester);
+  });
+
+  editorTest('bridge events reach the current widget callbacks',
+      (tester) async {
+    final log = <String>[];
+    Widget editor(String name) => screen(CkEditorWebView(
+          controller: controller,
+          enableContentStats: true,
+          onFocus: () => log.add('$name focus'),
+          onBlur: () => log.add('$name blur'),
+          onChanged: (html) => log.add('$name $html'),
+          onContentStatsChanged: (stats) => log.add('$name ${stats.text}'),
+        ));
+    void send(FakeWebView webView) => webView
+      ..event('focus')
+      ..event('blur')
+      ..event('change', {'html': 'html'})
+      ..event('contentStats', {'text': 'text', 'isEmpty': false});
+
+    await tester.pumpWidget(editor('first'));
+    await makeReady(tester);
+    await tester.pumpWidget(editor('second'));
+    send(platform.current);
+    expect(log, ['second focus', 'second blur', 'second html', 'second text']);
+    log.clear();
+    await removeEditor(tester);
+    send(platform.current);
+    expect(log, isEmpty);
+  });
+
+  editorTest('leaving the app takes a snapshot of a ready editor',
+      (tester) async {
+    addTearDown(() => tester.binding
+        .handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    Future<void> leave() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+    }
+
+    await tester.pumpWidget(screen(CkEditorWebView(controller: controller)));
+    await leave();
+    expect(platform.current.commands, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await makeReady(tester);
+    platform.current.html = '<p>Not reported yet</p>';
+    await leave();
+    expect(platform.current.commands.single.$1, 'getHtml');
+    expect(controller.cachedHtml, '<p>Not reported yet</p>');
+    await removeEditor(tester);
+  });
+
+  editorTest('custom builders replace the loading and error views',
+      (tester) async {
+    VoidCallback? retry;
+    Widget editor() => screen(CkEditorWebView(
+          controller: controller,
+          loadingBuilder: (_) => const Text('Custom loading'),
+          errorBuilder: (_, error, callback) {
+            retry = callback;
+            return Text('Custom ${error.code}');
+          },
+        ));
+    await tester.pumpWidget(editor());
+    expect(find.text('Custom loading'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    platform.current.failResource(isForMainFrame: true);
+    await tester.pump();
+    expect(find.text('Custom webview_load_failed'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+
+    retry!();
+    await tester.pump();
+    await makeReady(tester);
+    expect(find.text('Custom loading'), findsNothing);
+
+    controller.dispose();
+    await tester.pumpWidget(editor());
+    expect(find.text('Custom disposed'), findsOneWidget);
+    expect(retry, isNull);
+    await removeEditor(tester);
+  });
+
+  editorTest('height is fixed, fills bounded space, or falls back to 360',
+      (tester) async {
+    Future<void> expectHeight(Widget parent, double height) async {
+      await tester.pumpWidget(screen(parent));
+      expect(find.byType(WebViewWidget), findsOneWidget);
+      expect(tester.getSize(find.byType(CkEditorWebView)).height, height);
+      await removeEditor(tester);
+    }
+
+    await expectHeight(
+        Align(child: CkEditorWebView(controller: controller, height: 240)),
+        240);
+    await expectHeight(
+        Align(child: CkEditorWebView(controller: controller)), 600);
+    await expectHeight(
+        ListView(children: [CkEditorWebView(controller: controller)]), 360);
   });
 
   editorTest('a reloaded page is fatal and retry restores the last snapshot',
@@ -364,6 +518,7 @@ void main() {
         null,
         {...info(), 'protocol': 1},
         {...info(), 'version': 'latest'},
+        {...info(), 'version': '41.4'},
         {...info('42.0.0'), 'translationFormat': 'legacy'},
       ]) {
         platform.bundleInfo = metadata;
@@ -437,12 +592,14 @@ void main() {
 
   group('automatic height', () {
     Map<String, Object?> layout(double height,
-            {double? caretTop, double? caretBottom}) =>
+            {double? caretTop,
+            double? caretBottom,
+            bool captureGestures = false}) =>
         {
           'height': height,
           'caretTop': caretTop,
           'caretBottom': caretBottom,
-          'captureGestures': false,
+          'captureGestures': captureGestures,
         };
 
     editorTest('follows the document but keeps the minimum', (tester) async {
@@ -485,6 +642,109 @@ void main() {
           .event('resize', layout(2000, caretTop: 100, caretBottom: 120));
       await tester.pump();
       expect(scroll.offset, 100 - 20);
+      await removeEditor(tester);
+    });
+
+    editorTest('keeps the caret above an opening keyboard', (tester) async {
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpWidget(screen(SingleChildScrollView(
+        controller: scroll,
+        child: CkEditorWebView(controller: controller, autoHeight: true),
+      )));
+      await makeReady(tester);
+      platform.current
+          .event('resize', layout(2000, caretTop: 500, caretBottom: 520));
+      await tester.pump();
+      expect(scroll.offset, 0);
+      tester.view.viewInsets =
+          FakeViewPadding(bottom: 200 * tester.view.devicePixelRatio);
+      await tester.pump();
+      expect(scroll.offset, 520 - (600 - 200) + 20);
+      await removeEditor(tester);
+    });
+
+    editorTest('reveals the caret of an editor below other form fields',
+        (tester) async {
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(screen(SingleChildScrollView(
+        controller: scroll,
+        child: Column(children: [
+          const SizedBox(height: 300),
+          CkEditorWebView(controller: controller, autoHeight: true),
+        ]),
+      )));
+      await makeReady(tester);
+      platform.current
+          .event('resize', layout(2000, caretTop: 1500, caretBottom: 1520));
+      await tester.pump();
+      expect(scroll.offset, 300 + 1520 - 600 + 20);
+      platform.current
+          .event('resize', layout(2000, caretTop: 100, caretBottom: 120));
+      await tester.pump();
+      expect(scroll.offset, 300 + 100 - 20);
+      await removeEditor(tester);
+    });
+
+    editorTest('does not move the form while the user is scrolling it',
+        (tester) async {
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(screen(SingleChildScrollView(
+        controller: scroll,
+        child: Column(children: [
+          const SizedBox(height: 300, child: Text('Form')),
+          CkEditorWebView(controller: controller, autoHeight: true),
+        ]),
+      )));
+      await makeReady(tester);
+      platform.current.event('resize', layout(2000));
+      await tester.pump();
+      final drag = await tester.startGesture(const Offset(400, 280));
+      await drag.moveBy(const Offset(0, -100));
+      await tester.pump();
+      final offset = scroll.offset;
+      expect(offset, greaterThan(0));
+      platform.current
+          .event('resize', layout(2000, caretTop: 1500, caretBottom: 1520));
+      await tester.pump();
+      expect(scroll.offset, offset);
+      await drag.up();
+      await removeEditor(tester);
+    });
+
+    // This covers only the recognizer that the widget requests. A platform view
+    // compares Factory.type to decide whether to apply a changed request.
+    editorTest('requests eager gestures only when the editor needs them',
+        (tester) async {
+      Type recognizer() {
+        final webView =
+            tester.widget<WebViewWidget>(find.byType(WebViewWidget));
+        final created =
+            webView.platform.params.gestureRecognizers.single.constructor();
+        addTearDown(created.dispose);
+        return created.runtimeType;
+      }
+
+      Widget editor({required bool autoHeight}) => screen(SingleChildScrollView(
+            child:
+                CkEditorWebView(controller: controller, autoHeight: autoHeight),
+          ));
+      await tester.pumpWidget(editor(autoHeight: true));
+      await makeReady(tester);
+      expect(recognizer(), LongPressGestureRecognizer);
+      platform.current.event('resize', layout(500, captureGestures: true));
+      await tester.pump();
+      expect(recognizer(), EagerGestureRecognizer);
+      platform.current.event('resize', layout(500));
+      await tester.pump();
+      expect(recognizer(), LongPressGestureRecognizer);
+
+      await tester.pumpWidget(editor(autoHeight: false));
+      await makeReady(tester);
+      expect(recognizer(), EagerGestureRecognizer);
       await removeEditor(tester);
     });
   });
