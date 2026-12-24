@@ -47,13 +47,6 @@ class CkEditorController extends ChangeNotifier {
   Timer? _readyTimer;
   _EditorSession? _session;
   bool _notificationPending = false;
-  VoidCallback? _onReady;
-  ValueChanged<String>? _onChanged;
-  ValueChanged<CkEditorContentStats>? _onContentStatsChanged;
-  VoidCallback? _onFocus;
-  VoidCallback? _onBlur;
-  ValueChanged<CkEditorError>? _onError;
-  ValueChanged<CkEditorLayout>? _onLayoutChanged;
 
   CkEditorState get state => _state;
   CkEditorError? get error => _error;
@@ -143,13 +136,7 @@ class CkEditorController extends ChangeNotifier {
     required Object owner,
     required Future<Object> Function(String) execute,
     required String initialHtml,
-    VoidCallback? onReady,
-    ValueChanged<String>? onChanged,
-    ValueChanged<CkEditorContentStats>? onContentStatsChanged,
-    VoidCallback? onFocus,
-    VoidCallback? onBlur,
-    ValueChanged<CkEditorError>? onError,
-    ValueChanged<CkEditorLayout>? onLayoutChanged,
+    required CkEditorCallbacks callbacks,
   }) {
     _checkDisposed();
     if (_session != null) {
@@ -158,15 +145,8 @@ class CkEditorController extends ChangeNotifier {
         message: 'A controller can only be attached to one editor at a time.',
       );
     }
-    _session = _EditorSession(owner, execute);
+    _session = _EditorSession(owner, execute, callbacks);
     _cachedHtml ??= initialHtml;
-    _onReady = onReady;
-    _onChanged = onChanged;
-    _onContentStatsChanged = onContentStatsChanged;
-    _onFocus = onFocus;
-    _onBlur = onBlur;
-    _onError = onError;
-    _onLayoutChanged = onLayoutChanged;
     _error = null;
     _state = CkEditorState.loading;
     _readyTimer = Timer(readyTimeout, () {
@@ -215,7 +195,9 @@ class CkEditorController extends ChangeNotifier {
 
   @internal
   void handleMessage(Object owner, String message) {
-    if (!identical(_session?.owner, owner) ||
+    final session = _session;
+    if (session == null ||
+        !identical(session.owner, owner) ||
         _state == CkEditorState.error ||
         _state == CkEditorState.disposed) {
       return;
@@ -237,6 +219,7 @@ class CkEditorController extends ChangeNotifier {
     }
 
     // User callbacks stay outside the JSON validation catch block.
+    final callbacks = session.callbacks;
     switch (event) {
       case CkEditorReadyEvent():
         if (_state != CkEditorState.loading) return;
@@ -244,21 +227,22 @@ class CkEditorController extends ChangeNotifier {
         _state = CkEditorState.ready;
         _ready.complete();
         notifyListeners();
-        _onReady?.call();
+        // A listener may have detached this editor.
+        if (identical(_session, session)) callbacks.onReady();
       case CkEditorChangeEvent(:final html):
         if (!isReady) return;
         _cachedHtml = html;
         _htmlRevision++;
-        _onChanged?.call(html);
+        callbacks.onChanged(html);
       case CkEditorFocusEvent():
-        if (isReady) _onFocus?.call();
+        if (isReady) callbacks.onFocus();
       case CkEditorBlurEvent():
-        if (isReady) _onBlur?.call();
+        if (isReady) callbacks.onBlur();
       case CkEditorResizeEvent(:final layout):
-        if (isReady) _onLayoutChanged?.call(layout);
+        if (isReady) callbacks.onLayoutChanged(layout);
       case CkEditorContentStatsEvent(:final stats):
-        if (isReady && _session!.enableContentStats) {
-          _onContentStatsChanged?.call(stats);
+        if (isReady && session.enableContentStats) {
+          callbacks.onContentStatsChanged(stats);
         }
       case CkEditorErrorEvent(:final error):
         reportError(
@@ -272,7 +256,9 @@ class CkEditorController extends ChangeNotifier {
 
   @internal
   void reportError(Object owner, CkEditorError error, {bool fatal = false}) {
-    if (!identical(_session?.owner, owner) ||
+    final session = _session;
+    if (session == null ||
+        !identical(session.owner, owner) ||
         _state == CkEditorState.disposed ||
         identical(_error, error)) {
       return;
@@ -282,10 +268,10 @@ class CkEditorController extends ChangeNotifier {
       _state = CkEditorState.error;
       _readyTimer?.cancel();
       if (!_ready.isCompleted) _ready.completeError(error);
-      _session!.end(error);
+      session.end(error);
     }
     notifyListeners();
-    _onError?.call(error);
+    if (identical(_session, session)) session.callbacks.onError(error);
   }
 
   @internal
@@ -394,13 +380,6 @@ class CkEditorController extends ChangeNotifier {
       session.end(error);
       unawaited(_destroy(session));
     }
-    _onReady = null;
-    _onChanged = null;
-    _onContentStatsChanged = null;
-    _onFocus = null;
-    _onBlur = null;
-    _onError = null;
-    _onLayoutChanged = null;
   }
 
   Future<void> _destroy(_EditorSession session) async {
@@ -454,11 +433,34 @@ class CkEditorController extends ChangeNotifier {
   }
 }
 
+/// How the attached widget handles events. Each session owns its callbacks, so
+/// ending the session stops all of them.
+class CkEditorCallbacks {
+  const CkEditorCallbacks({
+    required this.onReady,
+    required this.onChanged,
+    required this.onContentStatsChanged,
+    required this.onFocus,
+    required this.onBlur,
+    required this.onError,
+    required this.onLayoutChanged,
+  });
+
+  final VoidCallback onReady;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<CkEditorContentStats> onContentStatsChanged;
+  final VoidCallback onFocus;
+  final VoidCallback onBlur;
+  final ValueChanged<CkEditorError> onError;
+  final ValueChanged<CkEditorLayout> onLayoutChanged;
+}
+
 class _EditorSession {
-  _EditorSession(this.owner, this.execute);
+  _EditorSession(this.owner, this.execute, this.callbacks);
 
   final Object owner;
   final Future<Object> Function(String) execute;
+  final CkEditorCallbacks callbacks;
   final Set<Completer<Object>> _pending = {};
   CkEditorError? endError;
   bool enableContentStats = false;

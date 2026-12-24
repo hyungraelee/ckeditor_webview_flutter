@@ -281,32 +281,34 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         owner: owner,
         execute: webView.runJavaScriptReturningResult,
         initialHtml: widget.initialHtml,
-        onReady: () {
-          if (_isCurrent(owner)) widget.onReady?.call();
-        },
-        onChanged: (html) {
-          if (_isCurrent(owner)) widget.onChanged?.call(html);
-        },
-        onContentStatsChanged: (stats) {
-          if (_isCurrent(owner)) widget.onContentStatsChanged?.call(stats);
-        },
-        onFocus: () {
-          if (_isCurrent(owner)) widget.onFocus?.call();
-        },
-        onBlur: () {
-          if (_isCurrent(owner)) widget.onBlur?.call();
-        },
-        onError: (error) {
-          if (_isCurrent(owner)) widget.onError?.call(error);
-        },
-        onLayoutChanged: (layout) {
-          if (!_isCurrent(owner) || !widget.autoHeight) return;
-          final needsBuild = _layout?.height != layout.height ||
-              _layout?.captureGestures != layout.captureGestures;
-          _layout = layout;
-          if (needsBuild) setState(() {});
-          _scheduleCaretReveal();
-        },
+        callbacks: CkEditorCallbacks(
+          onReady: () {
+            if (_isCurrent(owner)) widget.onReady?.call();
+          },
+          onChanged: (html) {
+            if (_isCurrent(owner)) widget.onChanged?.call(html);
+          },
+          onContentStatsChanged: (stats) {
+            if (_isCurrent(owner)) widget.onContentStatsChanged?.call(stats);
+          },
+          onFocus: () {
+            if (_isCurrent(owner)) widget.onFocus?.call();
+          },
+          onBlur: () {
+            if (_isCurrent(owner)) widget.onBlur?.call();
+          },
+          onError: (error) {
+            if (_isCurrent(owner)) widget.onError?.call(error);
+          },
+          onLayoutChanged: (layout) {
+            if (!_isCurrent(owner) || !widget.autoHeight) return;
+            final needsBuild = _layout?.height != layout.height ||
+                _layout?.captureGestures != layout.captureGestures;
+            _layout = layout;
+            if (needsBuild) setState(() {});
+            _scheduleCaretReveal();
+          },
+        ),
       );
       _attachedController = controller;
       _webView = webView;

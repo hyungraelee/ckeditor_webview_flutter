@@ -5,6 +5,8 @@ import 'dart:convert';
 
 import 'package:ckeditor_webview_flutter/ckeditor_webview_flutter.dart';
 import 'package:ckeditor_webview_flutter/src/ckeditor_bridge.dart';
+import 'package:ckeditor_webview_flutter/src/ckeditor_controller.dart'
+    show CkEditorCallbacks;
 import 'package:flutter_test/flutter_test.dart';
 
 Matcher errorCode(String code) => isA<CkEditorError>().having(
@@ -582,13 +584,15 @@ class EditorSession {
       owner: owner,
       execute: execute,
       initialHtml: initialHtml,
-      onReady: () => log.add('onReady'),
-      onChanged: log.add,
-      onFocus: () => log.add('onFocus'),
-      onBlur: () => log.add('onBlur'),
-      onError: errors.add,
-      onContentStatsChanged: stats.add,
-      onLayoutChanged: layouts.add,
+      callbacks: CkEditorCallbacks(
+        onReady: () => log.add('onReady'),
+        onChanged: log.add,
+        onFocus: () => log.add('onFocus'),
+        onBlur: () => log.add('onBlur'),
+        onError: errors.add,
+        onContentStatsChanged: stats.add,
+        onLayoutChanged: layouts.add,
+      ),
     );
   }
 
