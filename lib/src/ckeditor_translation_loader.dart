@@ -5,30 +5,30 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show Locale;
 
-/// The legacy 41.x translation scripts register window.CKEDITOR_TRANSLATIONS.
-/// Keep this version aligned with the locally bundled editor.
-const _editorVersion = '41.4.1';
+import 'ckeditor_engine.dart';
+
 const _translationTimeout = Duration(seconds: 3);
 
-typedef CkEditorTranslation = ({String language, String? script});
+typedef CkEditorTranslation = ({String language, String script});
 
-Future<CkEditorTranslation> loadCkEditorTranslation(
-  Locale locale, {
-  String version = _editorVersion,
-  bool modern = false,
-}) async {
+/// Downloads the UI translation for [locale] that matches [engine]. Returns
+/// null for English and whenever no translation is available.
+Future<CkEditorTranslation?> loadCkEditorTranslation(
+  Locale locale,
+  CkEditorEngine engine,
+) async {
   final language = _translationLanguage(locale);
-  const fallback = (language: 'en', script: null);
-  if (language == 'en') return fallback;
+  if (language == 'en') return null;
 
   final client = HttpClient()..connectionTimeout = _translationTimeout;
   try {
     final script = await (() async {
       final uri = Uri.https(
         'cdn.ckeditor.com',
-        modern
-            ? '/ckeditor5/$version/translations/$language.umd.js'
-            : '/ckeditor5/$version/super-build/translations/$language.js',
+        engine.isModern
+            ? '/ckeditor5/${engine.version}/translations/$language.umd.js'
+            : '/ckeditor5/${engine.version}/super-build/translations/'
+                '$language.js',
       );
       final request = await client.getUrl(uri);
       request.followRedirects = false;
@@ -43,12 +43,34 @@ Future<CkEditorTranslation> loadCkEditorTranslation(
       return source.isEmpty ? null : source;
     })()
         .timeout(_translationTimeout);
-    return script == null ? fallback : (language: language, script: script);
+    return script == null ? null : (language: language, script: script);
   } catch (_) {
     // Localization is optional; the local English editor must still start.
-    return fallback;
+    return null;
   } finally {
     client.close(force: true);
+  }
+}
+
+/// Registers [translation] in the editor document and returns the UI language
+/// that the editor can use. Both translation formats register themselves in
+/// window.CKEDITOR_TRANSLATIONS.
+Future<String> registerCkEditorTranslation(
+  CkEditorTranslation? translation,
+  Future<Object> Function(String script) execute,
+) async {
+  if (translation == null) return 'en';
+  final (:language, :script) = translation;
+  try {
+    final registered = await execute(
+      '(() => { $script\n'
+      'return !!window.CKEDITOR_TRANSLATIONS?.'
+      '[${jsonEncode(language)}]?.dictionary; })()',
+    );
+    return registered == true ? language : 'en';
+  } catch (_) {
+    // A failed translation must not prevent the local English editor.
+    return 'en';
   }
 }
 

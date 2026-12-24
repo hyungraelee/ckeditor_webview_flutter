@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -11,6 +10,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'ckeditor_bridge.dart';
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_controller.dart';
+import 'ckeditor_engine.dart';
 import 'ckeditor_error.dart';
 import 'ckeditor_translation_loader.dart';
 
@@ -426,53 +426,19 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     CkEditorController controller,
     WebViewController webView,
   ) async {
-    var version = '41.4.1';
-    var modern = false;
-    var requiresLicenseKey = false;
+    var engine = CkEditorEngine.bundled;
     if (widget.editorAsset != null) {
       try {
-        final result = await webView.runJavaScriptReturningResult(
-          'JSON.stringify(window.CKEDITOR_BUNDLE_INFO ?? null)',
-        );
+        final result = await webView
+            .runJavaScriptReturningResult(CkEditorEngine.metadataScript);
         if (!_isCurrent(owner)) return;
-        final info = decodeJsonResult(result);
-        if (info is! Map<String, dynamic> ||
-            info['protocol'] != 2 ||
-            info['version'] is! String ||
-            !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(info['version'] as String)) {
-          throw const FormatException('Unsupported generated editor metadata.');
-        }
-        version = info['version'] as String;
-        final major = int.parse(version.split('.').first);
-        modern = major >= 42;
-        requiresLicenseKey = major >= 44;
-        if (info['translationFormat'] != (modern ? 'umd' : 'legacy')) {
-          throw const FormatException(
-            'Incompatible editor translation metadata.',
+        engine = CkEditorEngine.decode(result)
+          ..requireSupport(
+            config: widget.config?.isNotEmpty ?? false,
+            customCss: widget.customCss?.isNotEmpty ?? false,
+            tables: widget.enableTables,
+            contentStats: widget.enableContentStats,
           );
-        }
-        if (widget.config?.isNotEmpty == true &&
-            info['supportsConfig'] != true) {
-          throw const FormatException(
-            'Generated asset does not support feature config. Rebuild it.',
-          );
-        }
-        if (widget.customCss?.isNotEmpty == true &&
-            info['supportsCustomCss'] != true) {
-          throw const FormatException(
-            'Generated asset does not support custom CSS. Rebuild it.',
-          );
-        }
-        if (widget.enableTables && info['supportsTables'] != true) {
-          throw const FormatException(
-            'Generated asset does not support tables. Rebuild it.',
-          );
-        }
-        if (widget.enableContentStats && info['supportsContentStats'] != true) {
-          throw const FormatException(
-            'Generated asset does not support content statistics. Rebuild it.',
-          );
-        }
       } catch (error) {
         if (_isCurrent(owner)) {
           controller.reportError(
@@ -489,7 +455,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         return;
       }
     }
-    if (requiresLicenseKey && widget.licenseKey.trim().isEmpty) {
+    if (engine.requiresLicenseKey && widget.licenseKey.trim().isEmpty) {
       controller.reportError(
         owner,
         const CkEditorError(
@@ -501,24 +467,10 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
       return;
     }
     final translation = await loadCkEditorTranslation(
-      WidgetsBinding.instance.platformDispatcher.locale,
-      version: version,
-      modern: modern,
-    );
+        WidgetsBinding.instance.platformDispatcher.locale, engine);
     if (!_isCurrent(owner)) return;
-    var uiLanguage = 'en';
-    if (translation.script != null) {
-      try {
-        final registered = await webView.runJavaScriptReturningResult(
-          '(() => { ${translation.script}\n'
-          'return !!window.CKEDITOR_TRANSLATIONS?.'
-          '[${jsonEncode(translation.language)}]?.dictionary; })()',
-        );
-        if (registered == true) uiLanguage = translation.language;
-      } catch (_) {
-        // A failed translation must not prevent the local English editor.
-      }
-    }
+    final uiLanguage = await registerCkEditorTranslation(
+        translation, webView.runJavaScriptReturningResult);
     if (!_isCurrent(owner)) return;
     await controller.initialize(
       owner,
@@ -533,7 +485,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         toolbarItems: widget.toolbarItems,
         config: widget.config,
         customCss: widget.customCss,
-        licenseKey: requiresLicenseKey ? widget.licenseKey : null,
+        licenseKey: engine.requiresLicenseKey ? widget.licenseKey : null,
       ),
     );
   }
