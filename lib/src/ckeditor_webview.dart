@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'ckeditor_bridge.dart';
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_controller.dart';
 import 'ckeditor_error.dart';
@@ -280,32 +281,34 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         owner: owner,
         execute: webView.runJavaScriptReturningResult,
         initialHtml: widget.initialHtml,
-        onReady: () {
-          if (_isCurrent(owner)) widget.onReady?.call();
-        },
-        onChanged: (html) {
-          if (_isCurrent(owner)) widget.onChanged?.call(html);
-        },
-        onContentStatsChanged: (stats) {
-          if (_isCurrent(owner)) widget.onContentStatsChanged?.call(stats);
-        },
-        onFocus: () {
-          if (_isCurrent(owner)) widget.onFocus?.call();
-        },
-        onBlur: () {
-          if (_isCurrent(owner)) widget.onBlur?.call();
-        },
-        onError: (error) {
-          if (_isCurrent(owner)) widget.onError?.call(error);
-        },
-        onLayoutChanged: (layout) {
-          if (!_isCurrent(owner) || !widget.autoHeight) return;
-          final needsBuild = _layout?.height != layout.height ||
-              _layout?.captureGestures != layout.captureGestures;
-          _layout = layout;
-          if (needsBuild) setState(() {});
-          _scheduleCaretReveal();
-        },
+        callbacks: CkEditorCallbacks(
+          onReady: () {
+            if (_isCurrent(owner)) widget.onReady?.call();
+          },
+          onChanged: (html) {
+            if (_isCurrent(owner)) widget.onChanged?.call(html);
+          },
+          onContentStatsChanged: (stats) {
+            if (_isCurrent(owner)) widget.onContentStatsChanged?.call(stats);
+          },
+          onFocus: () {
+            if (_isCurrent(owner)) widget.onFocus?.call();
+          },
+          onBlur: () {
+            if (_isCurrent(owner)) widget.onBlur?.call();
+          },
+          onError: (error) {
+            if (_isCurrent(owner)) widget.onError?.call(error);
+          },
+          onLayoutChanged: (layout) {
+            if (!_isCurrent(owner) || !widget.autoHeight) return;
+            final needsBuild = _layout?.height != layout.height ||
+                _layout?.captureGestures != layout.captureGestures;
+            _layout = layout;
+            if (needsBuild) setState(() {});
+            _scheduleCaretReveal();
+          },
+        ),
       );
       _attachedController = controller;
       _webView = webView;
@@ -428,13 +431,11 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     var requiresLicenseKey = false;
     if (widget.editorAsset != null) {
       try {
-        Object? info = await webView.runJavaScriptReturningResult(
+        final result = await webView.runJavaScriptReturningResult(
           'JSON.stringify(window.CKEDITOR_BUNDLE_INFO ?? null)',
         );
         if (!_isCurrent(owner)) return;
-        for (var i = 0; i < 2 && info is String; i++) {
-          info = jsonDecode(info);
-        }
+        final info = decodeJsonResult(result);
         if (info is! Map<String, dynamic> ||
             info['protocol'] != 2 ||
             info['version'] is! String ||
@@ -521,17 +522,19 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     if (!_isCurrent(owner)) return;
     await controller.initialize(
       owner,
-      readOnly: widget.readOnly,
-      changeDebounce: widget.changeDebounce,
-      autoHeight: widget.autoHeight,
-      minHeight: widget.minHeight,
-      enableTables: widget.enableTables,
-      enableContentStats: widget.enableContentStats,
-      uiLanguage: uiLanguage,
-      toolbarItems: widget.toolbarItems,
-      config: widget.config,
-      customCss: widget.customCss,
-      licenseKey: requiresLicenseKey ? widget.licenseKey : null,
+      CkEditorOptions(
+        readOnly: widget.readOnly,
+        changeDebounce: widget.changeDebounce,
+        autoHeight: widget.autoHeight,
+        minHeight: widget.minHeight,
+        enableTables: widget.enableTables,
+        enableContentStats: widget.enableContentStats,
+        uiLanguage: uiLanguage,
+        toolbarItems: widget.toolbarItems,
+        config: widget.config,
+        customCss: widget.customCss,
+        licenseKey: requiresLicenseKey ? widget.licenseKey : null,
+      ),
     );
   }
 

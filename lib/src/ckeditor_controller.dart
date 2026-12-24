@@ -1,37 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import 'dart:async';
-import 'dart:collection';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueChanged, VoidCallback;
 import 'package:meta/meta.dart' show internal;
 
+import 'ckeditor_bridge.dart';
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_error.dart';
 
 /// Initialization and lifecycle state of a [CkEditorController].
 enum CkEditorState { notInitialized, loading, ready, error, disposed }
-
-/// The names match EVENT in assets/editor/editor.js.
-enum CkEditorEventType {
-  ready,
-  change,
-  focus,
-  blur,
-  resize,
-  error,
-  contentStats
-}
-
-/// UI geometry only; it never changes the saved document HTML.
-typedef CkEditorLayout = ({
-  double height,
-  double? caretTop,
-  double? caretBottom,
-  bool captureGestures,
-});
 
 /// Own this controller in the using screen and dispose it with that screen.
 /// One controller can be attached to only one editor at a time.
@@ -67,13 +47,6 @@ class CkEditorController extends ChangeNotifier {
   Timer? _readyTimer;
   _EditorSession? _session;
   bool _notificationPending = false;
-  VoidCallback? _onReady;
-  ValueChanged<String>? _onChanged;
-  ValueChanged<CkEditorContentStats>? _onContentStatsChanged;
-  VoidCallback? _onFocus;
-  VoidCallback? _onBlur;
-  ValueChanged<CkEditorError>? _onError;
-  ValueChanged<CkEditorLayout>? _onLayoutChanged;
 
   CkEditorState get state => _state;
   CkEditorError? get error => _error;
@@ -146,7 +119,7 @@ class CkEditorController extends ChangeNotifier {
         }
         final data = await _send(session, 'getContentStats');
         try {
-          return _decodeContentStats(data);
+          return decodeContentStats(data);
         } on FormatException catch (error) {
           throw CkEditorError(
             code: 'invalid_bridge_result',
@@ -163,13 +136,7 @@ class CkEditorController extends ChangeNotifier {
     required Object owner,
     required Future<Object> Function(String) execute,
     required String initialHtml,
-    VoidCallback? onReady,
-    ValueChanged<String>? onChanged,
-    ValueChanged<CkEditorContentStats>? onContentStatsChanged,
-    VoidCallback? onFocus,
-    VoidCallback? onBlur,
-    ValueChanged<CkEditorError>? onError,
-    ValueChanged<CkEditorLayout>? onLayoutChanged,
+    required CkEditorCallbacks callbacks,
   }) {
     _checkDisposed();
     if (_session != null) {
@@ -178,15 +145,8 @@ class CkEditorController extends ChangeNotifier {
         message: 'A controller can only be attached to one editor at a time.',
       );
     }
-    _session = _EditorSession(owner, execute);
+    _session = _EditorSession(owner, execute, callbacks);
     _cachedHtml ??= initialHtml;
-    _onReady = onReady;
-    _onChanged = onChanged;
-    _onContentStatsChanged = onContentStatsChanged;
-    _onFocus = onFocus;
-    _onBlur = onBlur;
-    _onError = onError;
-    _onLayoutChanged = onLayoutChanged;
     _error = null;
     _state = CkEditorState.loading;
     _readyTimer = Timer(readyTimeout, () {
@@ -203,20 +163,7 @@ class CkEditorController extends ChangeNotifier {
   }
 
   @internal
-  Future<void> initialize(
-    Object owner, {
-    required bool readOnly,
-    required Duration changeDebounce,
-    required bool autoHeight,
-    required double minHeight,
-    bool enableTables = false,
-    bool enableContentStats = false,
-    String uiLanguage = 'en',
-    List<String>? toolbarItems,
-    Map<String, Object?>? config,
-    String? customCss,
-    String? licenseKey,
-  }) async {
+  Future<void> initialize(Object owner, CkEditorOptions options) async {
     final session = _session;
     if (session == null ||
         !identical(session.owner, owner) ||
@@ -224,27 +171,10 @@ class CkEditorController extends ChangeNotifier {
       return;
     }
     try {
-      _validateConfigValue(config, HashSet<Object>.identity());
-      session.enableContentStats = enableContentStats;
-      final options = jsonEncode({
-        'initialHtml': _cachedHtml ?? '',
-        'readOnly': readOnly,
-        'changeDebounceMs': changeDebounce.inMilliseconds,
-        'autoHeight': autoHeight,
-        'minHeight': minHeight,
-        'enableTables': enableTables,
-        'enableContentStats': enableContentStats,
-        'uiLanguage': uiLanguage,
-        'toolbarItems': toolbarItems,
-        'config': config,
-        'customCss': customCss,
-        'licenseKey': licenseKey,
-      });
-      // Return a boolean, not a Promise (native WebViews do not await it).
+      session.enableContentStats = options.enableContentStats;
       final result = await _execute(
         session,
-        '(() => { if (!window.ckBridge) return false; '
-        'void window.ckBridge.initialize($options); return true; })()',
+        encodeInitialization(options, initialHtml: _cachedHtml ?? ''),
       );
       if (result != true) {
         throw const CkEditorError(
@@ -265,57 +195,16 @@ class CkEditorController extends ChangeNotifier {
 
   @internal
   void handleMessage(Object owner, String message) {
-    if (!identical(_session?.owner, owner) ||
+    final session = _session;
+    if (session == null ||
+        !identical(session.owner, owner) ||
         _state == CkEditorState.error ||
         _state == CkEditorState.disposed) {
       return;
     }
-    late CkEditorEventType type;
-    String? html;
-    CkEditorError? eventError;
-    CkEditorLayout? layout;
-    CkEditorContentStats? stats;
+    final CkEditorEvent event;
     try {
-      final json = jsonDecode(message);
-      if (json is! Map<String, dynamic> || json['type'] is! String) {
-        throw const FormatException('Invalid event envelope.');
-      }
-      type = CkEditorEventType.values.byName(json['type'] as String);
-      if (type == CkEditorEventType.change) {
-        final data = json['data'];
-        if (data is! Map<String, dynamic> || data['html'] is! String) {
-          throw const FormatException('Invalid change event.');
-        }
-        html = data['html'] as String;
-      } else if (type == CkEditorEventType.contentStats) {
-        if (!_session!.enableContentStats) return;
-        stats = _decodeContentStats(json['data']);
-      } else if (type == CkEditorEventType.error) {
-        eventError = _decodeError(json['data']);
-      } else if (type == CkEditorEventType.resize) {
-        final data = json['data'];
-        if (data is! Map<String, dynamic>) {
-          throw const FormatException('Invalid resize event.');
-        }
-        final height = data['height'];
-        final top = data['caretTop'];
-        final bottom = data['caretBottom'];
-        if (height is! num ||
-            !height.isFinite ||
-            height <= 0 ||
-            (top != null && (top is! num || !top.isFinite)) ||
-            (bottom != null && (bottom is! num || !bottom.isFinite)) ||
-            (top == null) != (bottom == null) ||
-            data['captureGestures'] is! bool) {
-          throw const FormatException('Invalid editor geometry.');
-        }
-        layout = (
-          height: height.toDouble(),
-          caretTop: (top as num?)?.toDouble(),
-          caretBottom: (bottom as num?)?.toDouble(),
-          captureGestures: data['captureGestures'] as bool,
-        );
-      }
+      event = CkEditorEvent.decode(message);
     } catch (error) {
       reportError(
         owner,
@@ -330,40 +219,46 @@ class CkEditorController extends ChangeNotifier {
     }
 
     // User callbacks stay outside the JSON validation catch block.
-    switch (type) {
-      case CkEditorEventType.ready:
+    final callbacks = session.callbacks;
+    switch (event) {
+      case CkEditorReadyEvent():
         if (_state != CkEditorState.loading) return;
         _readyTimer?.cancel();
         _state = CkEditorState.ready;
         _ready.complete();
         notifyListeners();
-        _onReady?.call();
-      case CkEditorEventType.change:
+        // A listener may have detached this editor.
+        if (identical(_session, session)) callbacks.onReady();
+      case CkEditorChangeEvent(:final html):
         if (!isReady) return;
-        _cachedHtml = html!;
+        _cachedHtml = html;
         _htmlRevision++;
-        _onChanged?.call(html);
-      case CkEditorEventType.focus:
-        if (isReady) _onFocus?.call();
-      case CkEditorEventType.blur:
-        if (isReady) _onBlur?.call();
-      case CkEditorEventType.resize:
-        if (isReady) _onLayoutChanged?.call(layout!);
-      case CkEditorEventType.contentStats:
-        if (isReady) _onContentStatsChanged?.call(stats!);
-      case CkEditorEventType.error:
+        callbacks.onChanged(html);
+      case CkEditorFocusEvent():
+        if (isReady) callbacks.onFocus();
+      case CkEditorBlurEvent():
+        if (isReady) callbacks.onBlur();
+      case CkEditorResizeEvent(:final layout):
+        if (isReady) callbacks.onLayoutChanged(layout);
+      case CkEditorContentStatsEvent(:final stats):
+        if (isReady && session.enableContentStats) {
+          callbacks.onContentStatsChanged(stats);
+        }
+      case CkEditorErrorEvent(:final error):
         reportError(
           owner,
-          eventError!,
+          error,
           fatal: _state == CkEditorState.loading ||
-              _fatalEventCodes.contains(eventError.code),
+              _fatalEventCodes.contains(error.code),
         );
     }
   }
 
   @internal
   void reportError(Object owner, CkEditorError error, {bool fatal = false}) {
-    if (!identical(_session?.owner, owner) ||
+    final session = _session;
+    if (session == null ||
+        !identical(session.owner, owner) ||
         _state == CkEditorState.disposed ||
         identical(_error, error)) {
       return;
@@ -373,10 +268,10 @@ class CkEditorController extends ChangeNotifier {
       _state = CkEditorState.error;
       _readyTimer?.cancel();
       if (!_ready.isCompleted) _ready.completeError(error);
-      _session!.end(error);
+      session.end(error);
     }
     notifyListeners();
-    _onError?.call(error);
+    if (identical(_session, session)) session.callbacks.onError(error);
   }
 
   @internal
@@ -462,35 +357,9 @@ class CkEditorController extends ChangeNotifier {
     _EditorSession session,
     String command, [
     List<Object?> args = const [],
-  ]) async {
-    final raw = await _execute(
-      session,
-      'window.ckBridge.invoke(${jsonEncode(command)}, ${jsonEncode(args)})',
-    );
-    try {
-      Object? json = raw;
-      // Android returns a quoted JSON string; iOS returns the JSON string itself.
-      for (var i = 0; i < 2 && json is String; i++) {
-        json = jsonDecode(json);
-      }
-      if (json is! Map<String, dynamic> || json['ok'] is! bool) {
-        throw const FormatException('Invalid command envelope.');
-      }
-      if (json['ok'] == false) throw _decodeError(json['error']);
-      if (!json.containsKey('data')) {
-        throw const FormatException('Missing command data.');
-      }
-      return json['data'];
-    } on CkEditorError {
-      rethrow;
-    } catch (error) {
-      throw CkEditorError(
-        code: 'invalid_bridge_result',
-        message: 'The editor command response could not be decoded.',
-        cause: error,
-      );
-    }
-  }
+  ]) async =>
+      decodeCommandResult(
+          await _execute(session, encodeCommand(command, args)));
 
   Future<Object> _execute(_EditorSession session, String script) async {
     final result = await session.run(script, commandTimeout);
@@ -511,20 +380,11 @@ class CkEditorController extends ChangeNotifier {
       session.end(error);
       unawaited(_destroy(session));
     }
-    _onReady = null;
-    _onChanged = null;
-    _onContentStatsChanged = null;
-    _onFocus = null;
-    _onBlur = null;
-    _onError = null;
-    _onLayoutChanged = null;
   }
 
   Future<void> _destroy(_EditorSession session) async {
     try {
-      await session
-          .execute('if (window.ckBridge) void window.ckBridge.destroy(); true;')
-          .timeout(commandTimeout);
+      await session.execute(destroyScript).timeout(commandTimeout);
     } catch (_) {
       // Cleanup must also tolerate a WebView whose native view is already gone.
     }
@@ -550,30 +410,6 @@ class CkEditorController extends ChangeNotifier {
     return completer;
   }
 
-  static CkEditorContentStats _decodeContentStats(Object? data) {
-    if (data is! Map<String, dynamic> ||
-        data['text'] is! String ||
-        data['isEmpty'] is! bool) {
-      throw const FormatException('Invalid content statistics.');
-    }
-    return CkEditorContentStats(
-      text: data['text'] as String,
-      isEmpty: data['isEmpty'] as bool,
-    );
-  }
-
-  static CkEditorError _decodeError(Object? data) {
-    if (data is! Map<String, dynamic> ||
-        data['code'] is! String ||
-        data['message'] is! String) {
-      throw const FormatException('Invalid editor error.');
-    }
-    return CkEditorError(
-      code: data['code'] as String,
-      message: data['message'] as String,
-    );
-  }
-
   static CkEditorError _asError(Object error, String code, String message) {
     if (error is CkEditorError) return error;
     return CkEditorError(
@@ -597,48 +433,34 @@ class CkEditorController extends ChangeNotifier {
   }
 }
 
-// Validate before JSON encoding, which can otherwise invoke arbitrary toJson
-// methods or report generic serialization errors instead of a config error.
-void _validateConfigValue(Object? value, Set<Object> ancestors) {
-  if (value == null || value is bool || value is String) return;
-  if (value is num && value.isFinite) return;
-  if ((value is! Map && value is! List) || !ancestors.add(value)) {
-    throw const CkEditorError(
-      code: 'invalid_editor_config',
-      message:
-          'Config must contain only acyclic JSON values and finite numbers.',
-    );
-  }
-  try {
-    if (value is Map) {
-      for (final entry in value.entries) {
-        final key = entry.key;
-        if (key is! String ||
-            key.contains('.') ||
-            const {'__proto__', 'prototype', 'constructor'}.contains(key)) {
-          throw const CkEditorError(
-            code: 'invalid_editor_config',
-            message:
-                'Config keys must be strings without dots or prototype keys.',
-          );
-        }
-        _validateConfigValue(entry.value, ancestors);
-      }
-    } else {
-      for (final item in value as List) {
-        _validateConfigValue(item, ancestors);
-      }
-    }
-  } finally {
-    ancestors.remove(value);
-  }
+/// How the attached widget handles events. Each session owns its callbacks, so
+/// ending the session stops all of them.
+class CkEditorCallbacks {
+  const CkEditorCallbacks({
+    required this.onReady,
+    required this.onChanged,
+    required this.onContentStatsChanged,
+    required this.onFocus,
+    required this.onBlur,
+    required this.onError,
+    required this.onLayoutChanged,
+  });
+
+  final VoidCallback onReady;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<CkEditorContentStats> onContentStatsChanged;
+  final VoidCallback onFocus;
+  final VoidCallback onBlur;
+  final ValueChanged<CkEditorError> onError;
+  final ValueChanged<CkEditorLayout> onLayoutChanged;
 }
 
 class _EditorSession {
-  _EditorSession(this.owner, this.execute);
+  _EditorSession(this.owner, this.execute, this.callbacks);
 
   final Object owner;
   final Future<Object> Function(String) execute;
+  final CkEditorCallbacks callbacks;
   final Set<Completer<Object>> _pending = {};
   CkEditorError? endError;
   bool enableContentStats = false;
