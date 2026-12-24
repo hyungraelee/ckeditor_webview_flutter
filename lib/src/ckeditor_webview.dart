@@ -429,13 +429,11 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     var requiresLicenseKey = false;
     if (widget.editorAsset != null) {
       try {
-        Object? info = await webView.runJavaScriptReturningResult(
+        final result = await webView.runJavaScriptReturningResult(
           'JSON.stringify(window.CKEDITOR_BUNDLE_INFO ?? null)',
         );
         if (!_isCurrent(owner)) return;
-        for (var i = 0; i < 2 && info is String; i++) {
-          info = jsonDecode(info);
-        }
+        final info = decodeJsonResult(result);
         if (info is! Map<String, dynamic> ||
             info['protocol'] != 2 ||
             info['version'] is! String ||
@@ -522,17 +520,19 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     if (!_isCurrent(owner)) return;
     await controller.initialize(
       owner,
-      readOnly: widget.readOnly,
-      changeDebounce: widget.changeDebounce,
-      autoHeight: widget.autoHeight,
-      minHeight: widget.minHeight,
-      enableTables: widget.enableTables,
-      enableContentStats: widget.enableContentStats,
-      uiLanguage: uiLanguage,
-      toolbarItems: widget.toolbarItems,
-      config: widget.config,
-      customCss: widget.customCss,
-      licenseKey: requiresLicenseKey ? widget.licenseKey : null,
+      CkEditorOptions(
+        readOnly: widget.readOnly,
+        changeDebounce: widget.changeDebounce,
+        autoHeight: widget.autoHeight,
+        minHeight: widget.minHeight,
+        enableTables: widget.enableTables,
+        enableContentStats: widget.enableContentStats,
+        uiLanguage: uiLanguage,
+        toolbarItems: widget.toolbarItems,
+        config: widget.config,
+        customCss: widget.customCss,
+        licenseKey: requiresLicenseKey ? widget.licenseKey : null,
+      ),
     );
   }
 

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ckeditor_webview_flutter/ckeditor_webview_flutter.dart';
+import 'package:ckeditor_webview_flutter/src/ckeditor_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Matcher errorCode(String code) => isA<CkEditorError>().having(
@@ -598,16 +599,19 @@ class EditorSession {
           bool enableContentStats = false}) =>
       controller.initialize(
         owner,
-        readOnly: false,
-        changeDebounce: const Duration(milliseconds: 300),
-        autoHeight: false,
-        minHeight: 300,
-        enableTables: enableTables,
-        enableContentStats: enableContentStats,
-        toolbarItems: const ['bold', '|', 'sourceEditing'],
-        config: config,
-        customCss: customCss,
-        licenseKey: 'runtime-key',
+        CkEditorOptions(
+          readOnly: false,
+          changeDebounce: const Duration(milliseconds: 300),
+          autoHeight: false,
+          minHeight: 300,
+          enableTables: enableTables,
+          enableContentStats: enableContentStats,
+          uiLanguage: 'en',
+          toolbarItems: const ['bold', '|', 'sourceEditing'],
+          config: config,
+          customCss: customCss,
+          licenseKey: 'runtime-key',
+        ),
       );
 
   void ready() => event('ready');

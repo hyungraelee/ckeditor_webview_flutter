@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import 'dart:async';
-import 'dart:collection';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueChanged, VoidCallback;
@@ -185,20 +183,7 @@ class CkEditorController extends ChangeNotifier {
   }
 
   @internal
-  Future<void> initialize(
-    Object owner, {
-    required bool readOnly,
-    required Duration changeDebounce,
-    required bool autoHeight,
-    required double minHeight,
-    bool enableTables = false,
-    bool enableContentStats = false,
-    String uiLanguage = 'en',
-    List<String>? toolbarItems,
-    Map<String, Object?>? config,
-    String? customCss,
-    String? licenseKey,
-  }) async {
+  Future<void> initialize(Object owner, CkEditorOptions options) async {
     final session = _session;
     if (session == null ||
         !identical(session.owner, owner) ||
@@ -206,27 +191,10 @@ class CkEditorController extends ChangeNotifier {
       return;
     }
     try {
-      _validateConfigValue(config, HashSet<Object>.identity());
-      session.enableContentStats = enableContentStats;
-      final options = jsonEncode({
-        'initialHtml': _cachedHtml ?? '',
-        'readOnly': readOnly,
-        'changeDebounceMs': changeDebounce.inMilliseconds,
-        'autoHeight': autoHeight,
-        'minHeight': minHeight,
-        'enableTables': enableTables,
-        'enableContentStats': enableContentStats,
-        'uiLanguage': uiLanguage,
-        'toolbarItems': toolbarItems,
-        'config': config,
-        'customCss': customCss,
-        'licenseKey': licenseKey,
-      });
-      // Return a boolean, not a Promise (native WebViews do not await it).
+      session.enableContentStats = options.enableContentStats;
       final result = await _execute(
         session,
-        '(() => { if (!window.ckBridge) return false; '
-        'void window.ckBridge.initialize($options); return true; })()',
+        encodeInitialization(options, initialHtml: _cachedHtml ?? ''),
       );
       if (result != true) {
         throw const CkEditorError(
@@ -403,35 +371,9 @@ class CkEditorController extends ChangeNotifier {
     _EditorSession session,
     String command, [
     List<Object?> args = const [],
-  ]) async {
-    final raw = await _execute(
-      session,
-      'window.ckBridge.invoke(${jsonEncode(command)}, ${jsonEncode(args)})',
-    );
-    try {
-      Object? json = raw;
-      // Android returns a quoted JSON string; iOS returns the JSON string itself.
-      for (var i = 0; i < 2 && json is String; i++) {
-        json = jsonDecode(json);
-      }
-      if (json is! Map<String, dynamic> || json['ok'] is! bool) {
-        throw const FormatException('Invalid command envelope.');
-      }
-      if (json['ok'] == false) throw decodeEditorError(json['error']);
-      if (!json.containsKey('data')) {
-        throw const FormatException('Missing command data.');
-      }
-      return json['data'];
-    } on CkEditorError {
-      rethrow;
-    } catch (error) {
-      throw CkEditorError(
-        code: 'invalid_bridge_result',
-        message: 'The editor command response could not be decoded.',
-        cause: error,
-      );
-    }
-  }
+  ]) async =>
+      decodeCommandResult(
+          await _execute(session, encodeCommand(command, args)));
 
   Future<Object> _execute(_EditorSession session, String script) async {
     final result = await session.run(script, commandTimeout);
@@ -463,9 +405,7 @@ class CkEditorController extends ChangeNotifier {
 
   Future<void> _destroy(_EditorSession session) async {
     try {
-      await session
-          .execute('if (window.ckBridge) void window.ckBridge.destroy(); true;')
-          .timeout(commandTimeout);
+      await session.execute(destroyScript).timeout(commandTimeout);
     } catch (_) {
       // Cleanup must also tolerate a WebView whose native view is already gone.
     }
@@ -511,43 +451,6 @@ class CkEditorController extends ChangeNotifier {
     );
     _state = CkEditorState.disposed;
     super.dispose();
-  }
-}
-
-// Validate before JSON encoding, which can otherwise invoke arbitrary toJson
-// methods or report generic serialization errors instead of a config error.
-void _validateConfigValue(Object? value, Set<Object> ancestors) {
-  if (value == null || value is bool || value is String) return;
-  if (value is num && value.isFinite) return;
-  if ((value is! Map && value is! List) || !ancestors.add(value)) {
-    throw const CkEditorError(
-      code: 'invalid_editor_config',
-      message:
-          'Config must contain only acyclic JSON values and finite numbers.',
-    );
-  }
-  try {
-    if (value is Map) {
-      for (final entry in value.entries) {
-        final key = entry.key;
-        if (key is! String ||
-            key.contains('.') ||
-            const {'__proto__', 'prototype', 'constructor'}.contains(key)) {
-          throw const CkEditorError(
-            code: 'invalid_editor_config',
-            message:
-                'Config keys must be strings without dots or prototype keys.',
-          );
-        }
-        _validateConfigValue(entry.value, ancestors);
-      }
-    } else {
-      for (final item in value as List) {
-        _validateConfigValue(item, ancestors);
-      }
-    }
-  } finally {
-    ancestors.remove(value);
   }
 }
 

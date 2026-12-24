@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import 'dart:collection';
 import 'dart:convert';
 
 import 'ckeditor_content_stats.dart';
@@ -108,4 +109,136 @@ CkEditorLayout _decodeLayout(Object? data) {
     );
   }
   throw const FormatException('Invalid editor geometry.');
+}
+
+/// Settings that the bridge applies when it creates an editor. Every setting is
+/// required so that the widget cannot silently omit one.
+class CkEditorOptions {
+  const CkEditorOptions({
+    required this.readOnly,
+    required this.changeDebounce,
+    required this.autoHeight,
+    required this.minHeight,
+    required this.enableTables,
+    required this.enableContentStats,
+    required this.uiLanguage,
+    required this.toolbarItems,
+    required this.config,
+    required this.customCss,
+    required this.licenseKey,
+  });
+
+  final bool readOnly;
+  final Duration changeDebounce;
+  final bool autoHeight;
+  final double minHeight;
+  final bool enableTables;
+  final bool enableContentStats;
+  final String uiLanguage;
+  final List<String>? toolbarItems;
+  final Map<String, Object?>? config;
+  final String? customCss;
+  final String? licenseKey;
+}
+
+/// The script returns a boolean, not a Promise (native WebViews do not await
+/// it). Completion is announced by a ready or error event.
+///
+/// Throws a [CkEditorError] when the config cannot be sent as JSON.
+String encodeInitialization(
+  CkEditorOptions options, {
+  required String initialHtml,
+}) {
+  _validateConfigValue(options.config, HashSet<Object>.identity());
+  final json = jsonEncode({
+    'initialHtml': initialHtml,
+    'readOnly': options.readOnly,
+    'changeDebounceMs': options.changeDebounce.inMilliseconds,
+    'autoHeight': options.autoHeight,
+    'minHeight': options.minHeight,
+    'enableTables': options.enableTables,
+    'enableContentStats': options.enableContentStats,
+    'uiLanguage': options.uiLanguage,
+    'toolbarItems': options.toolbarItems,
+    'config': options.config,
+    'customCss': options.customCss,
+    'licenseKey': options.licenseKey,
+  });
+  return '(() => { if (!window.ckBridge) return false; '
+      'void window.ckBridge.initialize($json); return true; })()';
+}
+
+const destroyScript =
+    'if (window.ckBridge) void window.ckBridge.destroy(); true;';
+
+String encodeCommand(String command, List<Object?> args) =>
+    'window.ckBridge.invoke(${jsonEncode(command)}, ${jsonEncode(args)})';
+
+/// Returns the command's data, or throws the [CkEditorError] it reported.
+Object? decodeCommandResult(Object result) {
+  try {
+    final json = decodeJsonResult(result);
+    if (json is! Map<String, dynamic> || json['ok'] is! bool) {
+      throw const FormatException('Invalid command envelope.');
+    }
+    if (json['ok'] == false) throw decodeEditorError(json['error']);
+    if (!json.containsKey('data')) {
+      throw const FormatException('Missing command data.');
+    }
+    return json['data'];
+  } on CkEditorError {
+    rethrow;
+  } catch (error) {
+    throw CkEditorError(
+      code: 'invalid_bridge_result',
+      message: 'The editor command response could not be decoded.',
+      cause: error,
+    );
+  }
+}
+
+/// Decodes a script result that is a JSON string. Android returns the string
+/// quoted once more; iOS returns the JSON string itself.
+Object? decodeJsonResult(Object? result) {
+  for (var i = 0; i < 2 && result is String; i++) {
+    result = jsonDecode(result);
+  }
+  return result;
+}
+
+// Validate before JSON encoding, which can otherwise invoke arbitrary toJson
+// methods or report generic serialization errors instead of a config error.
+void _validateConfigValue(Object? value, Set<Object> ancestors) {
+  if (value == null || value is bool || value is String) return;
+  if (value is num && value.isFinite) return;
+  if ((value is! Map && value is! List) || !ancestors.add(value)) {
+    throw const CkEditorError(
+      code: 'invalid_editor_config',
+      message:
+          'Config must contain only acyclic JSON values and finite numbers.',
+    );
+  }
+  try {
+    if (value is Map) {
+      for (final entry in value.entries) {
+        final key = entry.key;
+        if (key is! String ||
+            key.contains('.') ||
+            const {'__proto__', 'prototype', 'constructor'}.contains(key)) {
+          throw const CkEditorError(
+            code: 'invalid_editor_config',
+            message:
+                'Config keys must be strings without dots or prototype keys.',
+          );
+        }
+        _validateConfigValue(entry.value, ancestors);
+      }
+    } else {
+      for (final item in value as List) {
+        _validateConfigValue(item, ancestors);
+      }
+    }
+  } finally {
+    ancestors.remove(value);
+  }
 }
