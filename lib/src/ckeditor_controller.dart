@@ -8,30 +8,12 @@ import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueChanged, VoidCallback;
 import 'package:meta/meta.dart' show internal;
 
+import 'ckeditor_bridge.dart';
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_error.dart';
 
 /// Initialization and lifecycle state of a [CkEditorController].
 enum CkEditorState { notInitialized, loading, ready, error, disposed }
-
-/// The names match EVENT in assets/editor/editor.js.
-enum CkEditorEventType {
-  ready,
-  change,
-  focus,
-  blur,
-  resize,
-  error,
-  contentStats
-}
-
-/// UI geometry only; it never changes the saved document HTML.
-typedef CkEditorLayout = ({
-  double height,
-  double? caretTop,
-  double? caretBottom,
-  bool captureGestures,
-});
 
 /// Own this controller in the using screen and dispose it with that screen.
 /// One controller can be attached to only one editor at a time.
@@ -146,7 +128,7 @@ class CkEditorController extends ChangeNotifier {
         }
         final data = await _send(session, 'getContentStats');
         try {
-          return _decodeContentStats(data);
+          return decodeContentStats(data);
         } on FormatException catch (error) {
           throw CkEditorError(
             code: 'invalid_bridge_result',
@@ -270,52 +252,9 @@ class CkEditorController extends ChangeNotifier {
         _state == CkEditorState.disposed) {
       return;
     }
-    late CkEditorEventType type;
-    String? html;
-    CkEditorError? eventError;
-    CkEditorLayout? layout;
-    CkEditorContentStats? stats;
+    final CkEditorEvent event;
     try {
-      final json = jsonDecode(message);
-      if (json is! Map<String, dynamic> || json['type'] is! String) {
-        throw const FormatException('Invalid event envelope.');
-      }
-      type = CkEditorEventType.values.byName(json['type'] as String);
-      if (type == CkEditorEventType.change) {
-        final data = json['data'];
-        if (data is! Map<String, dynamic> || data['html'] is! String) {
-          throw const FormatException('Invalid change event.');
-        }
-        html = data['html'] as String;
-      } else if (type == CkEditorEventType.contentStats) {
-        if (!_session!.enableContentStats) return;
-        stats = _decodeContentStats(json['data']);
-      } else if (type == CkEditorEventType.error) {
-        eventError = _decodeError(json['data']);
-      } else if (type == CkEditorEventType.resize) {
-        final data = json['data'];
-        if (data is! Map<String, dynamic>) {
-          throw const FormatException('Invalid resize event.');
-        }
-        final height = data['height'];
-        final top = data['caretTop'];
-        final bottom = data['caretBottom'];
-        if (height is! num ||
-            !height.isFinite ||
-            height <= 0 ||
-            (top != null && (top is! num || !top.isFinite)) ||
-            (bottom != null && (bottom is! num || !bottom.isFinite)) ||
-            (top == null) != (bottom == null) ||
-            data['captureGestures'] is! bool) {
-          throw const FormatException('Invalid editor geometry.');
-        }
-        layout = (
-          height: height.toDouble(),
-          caretTop: (top as num?)?.toDouble(),
-          caretBottom: (bottom as num?)?.toDouble(),
-          captureGestures: data['captureGestures'] as bool,
-        );
-      }
+      event = CkEditorEvent.decode(message);
     } catch (error) {
       reportError(
         owner,
@@ -330,33 +269,35 @@ class CkEditorController extends ChangeNotifier {
     }
 
     // User callbacks stay outside the JSON validation catch block.
-    switch (type) {
-      case CkEditorEventType.ready:
+    switch (event) {
+      case CkEditorReadyEvent():
         if (_state != CkEditorState.loading) return;
         _readyTimer?.cancel();
         _state = CkEditorState.ready;
         _ready.complete();
         notifyListeners();
         _onReady?.call();
-      case CkEditorEventType.change:
+      case CkEditorChangeEvent(:final html):
         if (!isReady) return;
-        _cachedHtml = html!;
+        _cachedHtml = html;
         _htmlRevision++;
         _onChanged?.call(html);
-      case CkEditorEventType.focus:
+      case CkEditorFocusEvent():
         if (isReady) _onFocus?.call();
-      case CkEditorEventType.blur:
+      case CkEditorBlurEvent():
         if (isReady) _onBlur?.call();
-      case CkEditorEventType.resize:
-        if (isReady) _onLayoutChanged?.call(layout!);
-      case CkEditorEventType.contentStats:
-        if (isReady) _onContentStatsChanged?.call(stats!);
-      case CkEditorEventType.error:
+      case CkEditorResizeEvent(:final layout):
+        if (isReady) _onLayoutChanged?.call(layout);
+      case CkEditorContentStatsEvent(:final stats):
+        if (isReady && _session!.enableContentStats) {
+          _onContentStatsChanged?.call(stats);
+        }
+      case CkEditorErrorEvent(:final error):
         reportError(
           owner,
-          eventError!,
+          error,
           fatal: _state == CkEditorState.loading ||
-              _fatalEventCodes.contains(eventError.code),
+              _fatalEventCodes.contains(error.code),
         );
     }
   }
@@ -476,7 +417,7 @@ class CkEditorController extends ChangeNotifier {
       if (json is! Map<String, dynamic> || json['ok'] is! bool) {
         throw const FormatException('Invalid command envelope.');
       }
-      if (json['ok'] == false) throw _decodeError(json['error']);
+      if (json['ok'] == false) throw decodeEditorError(json['error']);
       if (!json.containsKey('data')) {
         throw const FormatException('Missing command data.');
       }
@@ -548,30 +489,6 @@ class CkEditorController extends ChangeNotifier {
       ),
     );
     return completer;
-  }
-
-  static CkEditorContentStats _decodeContentStats(Object? data) {
-    if (data is! Map<String, dynamic> ||
-        data['text'] is! String ||
-        data['isEmpty'] is! bool) {
-      throw const FormatException('Invalid content statistics.');
-    }
-    return CkEditorContentStats(
-      text: data['text'] as String,
-      isEmpty: data['isEmpty'] as bool,
-    );
-  }
-
-  static CkEditorError _decodeError(Object? data) {
-    if (data is! Map<String, dynamic> ||
-        data['code'] is! String ||
-        data['message'] is! String) {
-      throw const FormatException('Invalid editor error.');
-    }
-    return CkEditorError(
-      code: data['code'] as String,
-      message: data['message'] as String,
-    );
   }
 
   static CkEditorError _asError(Object error, String code, String message) {

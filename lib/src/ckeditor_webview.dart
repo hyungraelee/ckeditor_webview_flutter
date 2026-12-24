@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'ckeditor_bridge.dart';
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_controller.dart';
 import 'ckeditor_error.dart';

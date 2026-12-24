@@ -376,6 +376,84 @@ void main() {
     expect(session.commands.map((command) => command.$1), ['getHtml']);
   });
 
+  for (final message in [
+    'not JSON',
+    '[]',
+    '{"data":{}}',
+    '{"type":"unknown"}',
+    '{"type":"change"}',
+    '{"type":"change","data":{"html":7}}',
+    '{"type":"error","data":{"code":"javascript_error"}}',
+    '{"type":"resize"}',
+    '{"type":"resize","data":{"height":0,"captureGestures":false}}',
+    '{"type":"resize","data":{"height":1e999,"captureGestures":false}}',
+    '{"type":"resize","data":{"height":300}}',
+    '{"type":"resize","data":{"height":300,"caretTop":1,"captureGestures":false}}',
+    '{"type":"resize","data":{"height":300,"caretTop":"1","caretBottom":2,"captureGestures":false}}',
+  ]) {
+    test('an invalid event is fatal only before ready: $message', () async {
+      session.attach();
+      session.ready();
+      controller.handleMessage(session.owner, message);
+      expect(session.errors.single.code, 'invalid_json_message');
+      expect(session.layouts, isEmpty);
+      expect(controller.cachedHtml, '<p>Seed</p>');
+      expect(controller.state, CkEditorState.ready);
+
+      controller.detach(session.owner);
+      final replacement = EditorSession(controller)..attach();
+      controller.handleMessage(replacement.owner, message);
+      expect(replacement.errors.single.code, 'invalid_json_message');
+      expect(controller.state, CkEditorState.error);
+    });
+  }
+
+  test('editor events reach callbacks only while the session is ready', () {
+    session.attach();
+    void send() {
+      session.event('focus');
+      session.event('blur');
+      session.event('change', {'html': '<p>Changed</p>'});
+      session.event('resize', {
+        'height': 300,
+        'caretTop': 10.5,
+        'caretBottom': 20,
+        'captureGestures': true,
+      });
+      session.event('resize', {
+        'height': 320.5,
+        'caretTop': null,
+        'caretBottom': null,
+        'captureGestures': false,
+      });
+    }
+
+    send();
+    expect(session.log, isEmpty);
+    expect(controller.cachedHtml, '<p>Seed</p>');
+    controller.addListener(() => session.log.add(controller.state.name));
+    session.ready();
+    session.ready();
+    send();
+    expect(session.log,
+        ['ready', 'onReady', 'onFocus', 'onBlur', '<p>Changed</p>']);
+    expect(controller.cachedHtml, '<p>Changed</p>');
+    expect(session.layouts, [
+      (height: 300.0, caretTop: 10.5, caretBottom: 20.0, captureGestures: true),
+      (
+        height: 320.5,
+        caretTop: null,
+        caretBottom: null,
+        captureGestures: false
+      ),
+    ]);
+    session.log.clear();
+    controller.detach(session.owner);
+    send();
+    expect(session.log, isEmpty);
+    expect(session.layouts, hasLength(2));
+  });
+
   test('only fatal error events end a ready session', () async {
     session.attach();
     session.ready();
@@ -487,6 +565,10 @@ class EditorSession {
   final commands = <(String, List<Object?>)>[];
   final errors = <CkEditorError>[];
   final stats = <CkEditorContentStats>[];
+  final layouts = <Object>[];
+
+  /// Callback and listener order for events without their own list.
+  final log = <String>[];
   Map<String, dynamic>? options;
   String html = '';
   int destroyCalls = 0;
@@ -499,8 +581,13 @@ class EditorSession {
       owner: owner,
       execute: execute,
       initialHtml: initialHtml,
+      onReady: () => log.add('onReady'),
+      onChanged: log.add,
+      onFocus: () => log.add('onFocus'),
+      onBlur: () => log.add('onBlur'),
       onError: errors.add,
       onContentStatsChanged: stats.add,
+      onLayoutChanged: layouts.add,
     );
   }
 
