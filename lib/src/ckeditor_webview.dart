@@ -10,6 +10,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'ckeditor_bridge.dart';
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_controller.dart';
+import 'ckeditor_document.dart';
 import 'ckeditor_engine.dart';
 import 'ckeditor_error.dart';
 import 'ckeditor_translation_loader.dart';
@@ -234,16 +235,10 @@ class CkEditorWebView extends StatefulWidget {
 
 class _CkEditorWebViewState extends State<CkEditorWebView>
     with WidgetsBindingObserver {
-  static const _assetKey =
-      'packages/ckeditor_webview_flutter/assets/editor/index.html';
-  String get _editorAssetKey => widget.editorAsset ?? _assetKey;
   WebViewController? _webView;
   CkEditorError? _setupError;
   Object? _owner;
   CkEditorController? _attachedController;
-  Uri? _documentUrl;
-  bool _pageStarted = false;
-  bool _bridgeStarted = false;
   CkEditorLayout? _layout;
   bool _caretRevealPending = false;
 
@@ -260,22 +255,10 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     final owner = Object();
     final controller = widget.controller;
     _owner = owner;
-    _documentUrl = null;
-    _pageStarted = false;
-    _bridgeStarted = false;
     _layout = null;
     try {
-      final assetKey = _editorAssetKey;
-      if (!RegExp(r'^[A-Za-z0-9_./-]+\.html$').hasMatch(assetKey) ||
-          assetKey
-              .split('/')
-              .any((part) => part.isEmpty || part == '.' || part == '..')) {
-        throw const CkEditorError(
-          code: 'invalid_editor_asset',
-          message:
-              'Use a relative HTML asset key without traversal or URL components.',
-        );
-      }
+      final document = CkEditorDocument(
+          widget.editorAsset ?? CkEditorDocument.bundledAssetKey);
       final webView = WebViewController();
       controller.attach(
         owner: owner,
@@ -330,10 +313,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
           onNavigationRequest: (request) {
             if (!_isCurrent(owner)) return NavigationDecision.prevent;
             final uri = Uri.tryParse(request.url);
-            if (uri != null &&
-                _isEditorDocument(uri) &&
-                (_documentUrl == null ||
-                    uri.replace(fragment: '') == _documentUrl)) {
+            if (uri != null && document.allows(uri)) {
               return NavigationDecision.navigate;
             }
             if (uri != null) widget.onNavigationBlocked?.call(uri);
@@ -341,37 +321,13 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
           },
           onPageStarted: (url) {
             if (!_isCurrent(owner)) return;
-            final uri = Uri.tryParse(url);
-            if (uri == null || !_isEditorDocument(uri)) {
-              controller.reportError(
-                owner,
-                const CkEditorError(
-                  code: 'navigation_blocked',
-                  message: 'The editor page is not allowed.',
-                ),
-                fatal: true,
-              );
-              return;
+            final error = document.startPage(url);
+            if (error != null) {
+              controller.reportError(owner, error, fatal: true);
             }
-            if (_pageStarted) {
-              controller.reportError(
-                owner,
-                const CkEditorError(
-                  code: 'webview_reloaded',
-                  message: 'The editor page changed. Please retry.',
-                ),
-                fatal: true,
-              );
-              return;
-            }
-            _pageStarted = true;
-            _documentUrl = uri.replace(fragment: '');
           },
           onPageFinished: (url) {
-            if (!_isCurrent(owner) || _bridgeStarted) return;
-            final uri = Uri.tryParse(url);
-            if (uri == null || !_isEditorDocument(uri)) return;
-            _bridgeStarted = true;
+            if (!_isCurrent(owner) || !document.finishPage(url)) return;
             unawaited(
               _initializeEditor(owner, controller, webView),
             );
@@ -391,7 +347,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         ),
       );
       if (!_isCurrent(owner)) return;
-      await webView.loadFlutterAsset(assetKey);
+      await webView.loadFlutterAsset(document.assetKey);
     } catch (error) {
       if (!_isCurrent(owner)) return;
       final editorError = error is CkEditorError
@@ -414,12 +370,6 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
       }
     }
   }
-
-  bool _isEditorDocument(Uri uri) =>
-      uri.scheme == 'file' &&
-      uri.host.isEmpty &&
-      !uri.hasQuery &&
-      uri.normalizePath().path.endsWith('/flutter_assets/$_editorAssetKey');
 
   Future<void> _initializeEditor(
     Object owner,
