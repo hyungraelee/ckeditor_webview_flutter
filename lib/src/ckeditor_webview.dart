@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'ckeditor_bridge.dart';
+import 'ckeditor_caret_reveal.dart';
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_controller.dart';
 import 'ckeditor_document.dart';
 import 'ckeditor_engine.dart';
 import 'ckeditor_error.dart';
+import 'ckeditor_error_view.dart';
 import 'ckeditor_translation_loader.dart';
 
 /// A local CKEditor DOM inside a native WebView, separate from Flutter's tree.
@@ -264,34 +266,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         owner: owner,
         execute: webView.runJavaScriptReturningResult,
         initialHtml: widget.initialHtml,
-        callbacks: CkEditorCallbacks(
-          onReady: () {
-            if (_isCurrent(owner)) widget.onReady?.call();
-          },
-          onChanged: (html) {
-            if (_isCurrent(owner)) widget.onChanged?.call(html);
-          },
-          onContentStatsChanged: (stats) {
-            if (_isCurrent(owner)) widget.onContentStatsChanged?.call(stats);
-          },
-          onFocus: () {
-            if (_isCurrent(owner)) widget.onFocus?.call();
-          },
-          onBlur: () {
-            if (_isCurrent(owner)) widget.onBlur?.call();
-          },
-          onError: (error) {
-            if (_isCurrent(owner)) widget.onError?.call(error);
-          },
-          onLayoutChanged: (layout) {
-            if (!_isCurrent(owner) || !widget.autoHeight) return;
-            final needsBuild = _layout?.height != layout.height ||
-                _layout?.captureGestures != layout.captureGestures;
-            _layout = layout;
-            if (needsBuild) setState(() {});
-            _scheduleCaretReveal();
-          },
-        ),
+        callbacks: _callbacks(owner),
       );
       _attachedController = controller;
       _webView = webView;
@@ -309,67 +284,111 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
       );
       if (!_isCurrent(owner)) return;
       await webView.setNavigationDelegate(
-        NavigationDelegate(
-          onNavigationRequest: (request) {
-            if (!_isCurrent(owner)) return NavigationDecision.prevent;
-            final uri = Uri.tryParse(request.url);
-            if (uri != null && document.allows(uri)) {
-              return NavigationDecision.navigate;
-            }
-            if (uri != null) widget.onNavigationBlocked?.call(uri);
-            return NavigationDecision.prevent;
-          },
-          onPageStarted: (url) {
-            if (!_isCurrent(owner)) return;
-            final error = document.startPage(url);
-            if (error != null) {
-              controller.reportError(owner, error, fatal: true);
-            }
-          },
-          onPageFinished: (url) {
-            if (!_isCurrent(owner) || !document.finishPage(url)) return;
-            unawaited(
-              _initializeEditor(owner, controller, webView),
-            );
-          },
-          onWebResourceError: (error) {
-            if (!_isCurrent(owner) || error.isForMainFrame == false) return;
-            controller.reportError(
-              owner,
-              CkEditorError(
-                code: 'webview_load_failed',
-                message: 'The editor page could not be loaded.',
-                cause: error,
-              ),
-              fatal: true,
-            );
-          },
-        ),
-      );
+          _navigationDelegate(owner, controller, webView, document));
       if (!_isCurrent(owner)) return;
       await webView.loadFlutterAsset(document.assetKey);
     } catch (error) {
-      if (!_isCurrent(owner)) return;
-      final editorError = error is CkEditorError
-          ? error
-          : CkEditorError(
-              code: 'webview_load_failed',
-              message: 'The local editor could not be loaded.',
-              cause: error,
-            );
-      final attached = identical(_attachedController, controller);
-      if (!attached) setState(() => _setupError = editorError);
-      // Opening starts in initState or didUpdateWidget. Let a synchronous
-      // failure leave the build first, so the screen's callbacks can rebuild.
-      await Future<void>.value();
-      if (!_isCurrent(owner)) return;
-      if (attached) {
-        controller.reportError(owner, editorError, fatal: true);
-      } else {
-        widget.onError?.call(editorError);
-      }
+      await _reportOpenFailure(owner, controller, error);
     }
   }
+
+  Future<void> _reportOpenFailure(
+    Object owner,
+    CkEditorController controller,
+    Object error,
+  ) async {
+    if (!_isCurrent(owner)) return;
+    final editorError = error is CkEditorError
+        ? error
+        : CkEditorError(
+            code: 'webview_load_failed',
+            message: 'The local editor could not be loaded.',
+            cause: error,
+          );
+    final attached = identical(_attachedController, controller);
+    if (!attached) setState(() => _setupError = editorError);
+    // Opening starts in initState or didUpdateWidget. Let a synchronous
+    // failure leave the build first, so the screen's callbacks can rebuild.
+    await Future<void>.value();
+    if (!_isCurrent(owner)) return;
+    if (attached) {
+      controller.reportError(owner, editorError, fatal: true);
+    } else {
+      widget.onError?.call(editorError);
+    }
+  }
+
+  CkEditorCallbacks _callbacks(Object owner) => CkEditorCallbacks(
+        onReady: () {
+          if (_isCurrent(owner)) widget.onReady?.call();
+        },
+        onChanged: (html) {
+          if (_isCurrent(owner)) widget.onChanged?.call(html);
+        },
+        onContentStatsChanged: (stats) {
+          if (_isCurrent(owner)) widget.onContentStatsChanged?.call(stats);
+        },
+        onFocus: () {
+          if (_isCurrent(owner)) widget.onFocus?.call();
+        },
+        onBlur: () {
+          if (_isCurrent(owner)) widget.onBlur?.call();
+        },
+        onError: (error) {
+          if (_isCurrent(owner)) widget.onError?.call(error);
+        },
+        onLayoutChanged: (layout) {
+          if (!_isCurrent(owner) || !widget.autoHeight) return;
+          final needsBuild = _layout?.height != layout.height ||
+              _layout?.captureGestures != layout.captureGestures;
+          _layout = layout;
+          if (needsBuild) setState(() {});
+          _scheduleCaretReveal();
+        },
+      );
+
+  NavigationDelegate _navigationDelegate(
+    Object owner,
+    CkEditorController controller,
+    WebViewController webView,
+    CkEditorDocument document,
+  ) =>
+      NavigationDelegate(
+        onNavigationRequest: (request) {
+          if (!_isCurrent(owner)) return NavigationDecision.prevent;
+          final uri = Uri.tryParse(request.url);
+          if (uri != null && document.allows(uri)) {
+            return NavigationDecision.navigate;
+          }
+          if (uri != null) widget.onNavigationBlocked?.call(uri);
+          return NavigationDecision.prevent;
+        },
+        onPageStarted: (url) {
+          if (!_isCurrent(owner)) return;
+          final error = document.startPage(url);
+          if (error != null) {
+            controller.reportError(owner, error, fatal: true);
+          }
+        },
+        onPageFinished: (url) {
+          if (!_isCurrent(owner) || !document.finishPage(url)) return;
+          unawaited(
+            _initializeEditor(owner, controller, webView),
+          );
+        },
+        onWebResourceError: (error) {
+          if (!_isCurrent(owner) || error.isForMainFrame == false) return;
+          controller.reportError(
+            owner,
+            CkEditorError(
+              code: 'webview_load_failed',
+              message: 'The editor page could not be loaded.',
+              cause: error,
+            ),
+            fatal: true,
+          );
+        },
+      );
 
   Future<void> _initializeEditor(
     Object owner,
@@ -472,44 +491,9 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     final owner = _owner;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _caretRevealPending = false;
-      if (owner == null || !_isCurrent(owner) || _layout?.caretBottom == null) {
-        return;
-      }
-      final scrollable = Scrollable.maybeOf(context);
-      final editorBox = context.findRenderObject();
-      final viewport = scrollable?.context.findRenderObject();
-      if (scrollable == null ||
-          editorBox is! RenderBox ||
-          viewport is! RenderBox ||
-          !editorBox.hasSize ||
-          !viewport.hasSize ||
-          scrollable.axisDirection != AxisDirection.down) {
-        return;
-      }
-      final position = scrollable.position;
-      if (!position.hasContentDimensions ||
-          position.isScrollingNotifier.value) {
-        return;
-      }
-      final origin = editorBox.localToGlobal(Offset.zero).dy;
-      final viewportTop = viewport.localToGlobal(Offset.zero).dy;
-      final viewportBottom = viewportTop + viewport.size.height;
-      final media = MediaQuery.of(context);
-      final keyboardTop = media.size.height - media.viewInsets.bottom;
-      final visibleBottom =
-          viewportBottom < keyboardTop ? viewportBottom : keyboardTop;
-      final caretTop = origin + _layout!.caretTop!;
-      final caretBottom = origin + _layout!.caretBottom!;
-      final delta = caretBottom > visibleBottom - 20
-          ? caretBottom - visibleBottom + 20
-          : caretTop < viewportTop + 20
-              ? caretTop - viewportTop - 20
-              : 0.0;
-      if (delta.abs() < 1) return;
-      final target = (position.pixels + delta)
-          .clamp(position.minScrollExtent, position.maxScrollExtent)
-          .toDouble();
-      if ((target - position.pixels).abs() >= 1) position.jumpTo(target);
+      final layout = _layout;
+      if (owner == null || !_isCurrent(owner) || layout == null) return;
+      revealCaret(context, layout);
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -571,81 +555,67 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
               : widget.height ?? (constraints.hasBoundedHeight ? null : 360),
           child: ListenableBuilder(
             listenable: widget.controller,
-            builder: (context, child) {
-              final controller = widget.controller;
-              final error = _setupError ??
-                  (controller.state == CkEditorState.error
-                      ? controller.error
-                      : null);
-              if (error != null || controller.state == CkEditorState.disposed) {
-                final displayedError = error ??
-                    const CkEditorError(
-                      code: 'disposed',
-                      message: 'The editor controller is disposed.',
-                    );
-                final retry =
-                    controller.state == CkEditorState.disposed ? null : _retry;
-                return widget.errorBuilder
-                        ?.call(context, displayedError, retry) ??
-                    ColoredBox(
-                      color: Colors.white,
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Expanded(
-                              child: Center(
-                                child: Text(
-                                  displayedError.message,
-                                  textAlign: TextAlign.center,
-                                ),
-                              ),
-                            ),
-                            if (retry != null)
-                              FilledButton(
-                                onPressed: retry,
-                                child: const Text('Retry'),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-              }
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (_webView != null)
-                    IgnorePointer(
-                      ignoring: !controller.isReady,
-                      child: WebViewWidget(
-                        key: ObjectKey(_webView),
-                        controller: _webView!,
-                        // In autoHeight mode vertical swipes scroll the Flutter
-                        // form. Native selection and open menus retain gestures.
-                        gestureRecognizers: widget.autoHeight &&
-                                !(_layout?.captureGestures ?? false)
-                            ? {
-                                Factory<OneSequenceGestureRecognizer>(
-                                  () => LongPressGestureRecognizer(),
-                                ),
-                              }
-                            : {
-                                Factory<OneSequenceGestureRecognizer>(
-                                  () => EagerGestureRecognizer(),
-                                ),
-                              },
-                      ),
-                    ),
-                  if (!controller.isReady)
-                    ColoredBox(
-                      color: Colors.white,
-                      child: widget.loadingBuilder?.call(context) ??
-                          const Center(child: CircularProgressIndicator()),
-                    ),
-                ],
-              );
-            },
+            builder: (context, child) =>
+                _buildError(context) ?? _buildEditor(context),
           ),
         ),
       );
+
+  /// Returns null while the editor can be shown.
+  Widget? _buildError(BuildContext context) {
+    final controller = widget.controller;
+    final isDisposed = controller.state == CkEditorState.disposed;
+    final error = _setupError ??
+        (controller.state == CkEditorState.error ? controller.error : null) ??
+        (isDisposed
+            ? const CkEditorError(
+                code: 'disposed',
+                message: 'The editor controller is disposed.',
+              )
+            : null);
+    if (error == null) return null;
+    final retry = isDisposed ? null : _retry;
+    return widget.errorBuilder?.call(context, error, retry) ??
+        CkEditorErrorView(message: error.message, onRetry: retry);
+  }
+
+  Widget _buildEditor(BuildContext context) {
+    final webView = _webView;
+    final isReady = widget.controller.isReady;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (webView != null)
+          IgnorePointer(
+            ignoring: !isReady,
+            child: WebViewWidget(
+              key: ObjectKey(webView),
+              controller: webView,
+              gestureRecognizers: _gestureRecognizers,
+            ),
+          ),
+        if (!isReady)
+          ColoredBox(
+            color: Colors.white,
+            child: widget.loadingBuilder?.call(context) ??
+                const Center(child: CircularProgressIndicator()),
+          ),
+      ],
+    );
+  }
+
+  /// In autoHeight mode vertical swipes scroll the Flutter form. Native
+  /// selection and open menus retain gestures.
+  Set<Factory<OneSequenceGestureRecognizer>> get _gestureRecognizers =>
+      widget.autoHeight && !(_layout?.captureGestures ?? false)
+          ? {
+              Factory<OneSequenceGestureRecognizer>(
+                () => LongPressGestureRecognizer(),
+              ),
+            }
+          : {
+              Factory<OneSequenceGestureRecognizer>(
+                () => EagerGestureRecognizer(),
+              ),
+            };
 }
