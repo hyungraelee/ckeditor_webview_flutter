@@ -143,6 +143,25 @@ void main() {
     await removeEditor(tester);
   });
 
+  editorTest('a creation failure reported after ready offers a retry',
+      (tester) async {
+    final errors = <CkEditorError>[];
+    await tester.pumpWidget(
+        screen(CkEditorWebView(controller: controller, onError: errors.add)));
+    await makeReady(tester);
+    platform.current.event(
+        'error', {'code': 'editor_create_failed', 'message': 'Late failure'});
+    await tester.pump();
+    expect(errors.single.code, 'editor_create_failed');
+    expect(controller.state, CkEditorState.error);
+
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await makeReady(tester);
+    expect(controller.isReady, true);
+    await removeEditor(tester);
+  });
+
   editorTest('only main-frame resource failures stop the editor',
       (tester) async {
     final errors = <CkEditorError>[];

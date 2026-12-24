@@ -46,6 +46,15 @@ class CkEditorController extends ChangeNotifier {
     }
   }
 
+  /// Error events that end the session even when the editor is already ready.
+  /// `editor_create_failed` can follow ready: starting layout or statistics is
+  /// part of creation, and the bridge destroys the editor when that fails.
+  static const _fatalEventCodes = {
+    'asset_load_failed',
+    'editor_create_failed',
+    'javascript_error',
+  };
+
   final Duration readyTimeout;
   final Duration commandTimeout;
 
@@ -347,10 +356,7 @@ class CkEditorController extends ChangeNotifier {
           owner,
           eventError!,
           fatal: _state == CkEditorState.loading ||
-              const {
-                'asset_load_failed',
-                'javascript_error',
-              }.contains(eventError.code),
+              _fatalEventCodes.contains(eventError.code),
         );
     }
   }
