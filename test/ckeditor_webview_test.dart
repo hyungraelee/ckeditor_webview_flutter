@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import 'package:ckeditor_webview_flutter/ckeditor_webview_flutter.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
@@ -592,14 +591,12 @@ void main() {
 
   group('automatic height', () {
     Map<String, Object?> layout(double height,
-            {double? caretTop,
-            double? caretBottom,
-            bool captureGestures = false}) =>
+            {double? caretTop, double? caretBottom}) =>
         {
           'height': height,
           'caretTop': caretTop,
           'caretBottom': caretBottom,
-          'captureGestures': captureGestures,
+          'captureGestures': false,
         };
 
     editorTest('follows the document but keeps the minimum', (tester) async {
@@ -712,39 +709,6 @@ void main() {
       await tester.pump();
       expect(scroll.offset, offset);
       await drag.up();
-      await removeEditor(tester);
-    });
-
-    // This covers only the recognizer that the widget requests. A platform view
-    // compares Factory.type to decide whether to apply a changed request.
-    editorTest('requests eager gestures only when the editor needs them',
-        (tester) async {
-      Type recognizer() {
-        final webView =
-            tester.widget<WebViewWidget>(find.byType(WebViewWidget));
-        final created =
-            webView.platform.params.gestureRecognizers.single.constructor();
-        addTearDown(created.dispose);
-        return created.runtimeType;
-      }
-
-      Widget editor({required bool autoHeight}) => screen(SingleChildScrollView(
-            child:
-                CkEditorWebView(controller: controller, autoHeight: autoHeight),
-          ));
-      await tester.pumpWidget(editor(autoHeight: true));
-      await makeReady(tester);
-      expect(recognizer(), LongPressGestureRecognizer);
-      platform.current.event('resize', layout(500, captureGestures: true));
-      await tester.pump();
-      expect(recognizer(), EagerGestureRecognizer);
-      platform.current.event('resize', layout(500));
-      await tester.pump();
-      expect(recognizer(), LongPressGestureRecognizer);
-
-      await tester.pumpWidget(editor(autoHeight: false));
-      await makeReady(tester);
-      expect(recognizer(), EagerGestureRecognizer);
       await removeEditor(tester);
     });
   });

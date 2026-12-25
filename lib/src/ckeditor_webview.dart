@@ -15,6 +15,7 @@ import 'ckeditor_document.dart';
 import 'ckeditor_engine.dart';
 import 'ckeditor_error.dart';
 import 'ckeditor_error_view.dart';
+import 'ckeditor_gesture_recognizer.dart';
 import 'ckeditor_translation_loader.dart';
 
 /// A local CKEditor DOM inside a native WebView, separate from Flutter's tree.
@@ -339,8 +340,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
         },
         onLayoutChanged: (layout) {
           if (!_isCurrent(owner) || !widget.autoHeight) return;
-          final needsBuild = _layout?.height != layout.height ||
-              _layout?.captureGestures != layout.captureGestures;
+          final needsBuild = _layout?.height != layout.height;
           _layout = layout;
           if (needsBuild) setState(() {});
           _scheduleCaretReveal();
@@ -604,18 +604,15 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
     );
   }
 
-  /// In autoHeight mode vertical swipes scroll the Flutter form. Native
-  /// selection and open menus retain gestures.
-  Set<Factory<OneSequenceGestureRecognizer>> get _gestureRecognizers =>
-      widget.autoHeight && !(_layout?.captureGestures ?? false)
-          ? {
-              Factory<OneSequenceGestureRecognizer>(
-                () => LongPressGestureRecognizer(),
-              ),
-            }
-          : {
-              Factory<OneSequenceGestureRecognizer>(
-                () => EagerGestureRecognizer(),
-              ),
-            };
+  /// Changing autoHeight opens a new WebView, so this choice never changes for
+  /// an existing platform view.
+  Set<Factory<OneSequenceGestureRecognizer>> get _gestureRecognizers => {
+        Factory<OneSequenceGestureRecognizer>(
+          () => widget.autoHeight
+              ? CkEditorGestureRecognizer(
+                  capturesGestures: () => _layout?.captureGestures ?? false,
+                )
+              : EagerGestureRecognizer(),
+        ),
+      };
 }
