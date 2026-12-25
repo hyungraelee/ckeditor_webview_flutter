@@ -141,6 +141,19 @@ class CkEditorOptions {
   final String? licenseKey;
 }
 
+/// Stops vertical drags from moving the page inside an automatic-height editor.
+///
+/// Android WebViews can pan the page within the visible part of a taller view,
+/// which would hide the toolbar. Elements that scroll by themselves, such as
+/// wide tables, allow panning again, so the rule includes the document content.
+/// Menus are outside the content and still scroll.
+///
+/// Applied from Flutter so that existing generated assets need no rebuild.
+const _preventPagePanning =
+    "const style = document.createElement('style'); style.textContent = "
+    "'html, .ck-content * { touch-action: pan-x pinch-zoom; }'; "
+    'document.head.append(style); ';
+
 /// The script returns a boolean, not a Promise (native WebViews do not await
 /// it). Completion is announced by a ready or error event.
 ///
@@ -165,6 +178,7 @@ String encodeInitialization(
     'licenseKey': options.licenseKey,
   });
   return '(() => { if (!window.ckBridge) return false; '
+      '${options.autoHeight ? _preventPagePanning : ''}'
       'void window.ckBridge.initialize($json); return true; })()';
 }
 

@@ -60,6 +60,9 @@ class FakeWebView extends PlatformWebViewController {
   late _FakeNavigationDelegate _navigation;
   String? loadedAsset;
   Map<String, dynamic>? options;
+
+  /// The part of the initialization script that runs before the bridge.
+  String? initializationSetup;
   String html = '';
   int initializeCalls = 0;
   int destroyCalls = 0;
@@ -136,6 +139,7 @@ class FakeWebView extends PlatformWebViewController {
       options =
           jsonDecode(javaScript.substring(start + initialize.length, end));
       html = options!['initialHtml'] as String;
+      initializationSetup = javaScript.substring(0, start);
       initializeCalls++;
       return true;
     }
