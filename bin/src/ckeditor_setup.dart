@@ -2,11 +2,11 @@
 
 import 'dart:io';
 
+import 'package:ckeditor_webview_flutter/src/ckeditor_assets.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
 const _package = 'ckeditor_webview_flutter';
-const _marker = '<!-- ckeditor_webview_flutter:generated -->';
 
 /// Register an application-owned transformer input without invoking Node/npm.
 void initializeEditor(List<String> arguments) {
@@ -61,11 +61,8 @@ It does not overwrite user HTML, modify Dart files, or invoke Node/npm.
   }
   final asset = options['--asset'] ?? 'assets/ckeditor.html';
   final parts = asset.split('/');
-  if (!RegExp(r'^[A-Za-z0-9_./-]+\.html$').hasMatch(asset) ||
-      parts.any((part) => part.isEmpty || part == '.' || part == '..')) {
-    throw const FormatException(
-      'Use a relative HTML asset key without traversal or URL components.',
-    );
+  if (!isEditorAssetKey(asset)) {
+    throw const FormatException(invalidEditorAssetMessage);
   }
   var current = Directory.current.path;
   for (var index = 0; index < parts.length; index++) {
@@ -79,7 +76,8 @@ It does not overwrite user HTML, modify Dart files, or invoke Node/npm.
     }
   }
   final input = File(asset);
-  if (input.existsSync() && input.readAsStringSync().trim() != _marker) {
+  if (input.existsSync() &&
+      input.readAsStringSync().trim() != generatedAssetMarker) {
     throw FormatException(
       'Refusing to overwrite existing HTML at $asset. Choose another --asset.',
     );
@@ -184,7 +182,7 @@ It does not overwrite user HTML, modify Dart files, or invoke Node/npm.
   final created = !input.existsSync();
   if (created) {
     input.parent.createSync(recursive: true);
-    input.writeAsStringSync('$_marker\n');
+    input.writeAsStringSync('$generatedAssetMarker\n');
   }
   try {
     if (result != source) pubspec.writeAsStringSync(result);
@@ -199,7 +197,7 @@ Use this option on each widget that should load the generated editor:
 
 Run flutter pub get, then flutter run/build. Node.js 20+ and npm are required
 when building this asset, not during init or on the mobile device.
-Widgets without editorAsset continue to use the bundled CKEditor 41.4.1.
+Widgets without editorAsset continue to use the bundled CKEditor $bundledEditorVersion.
 Commit pubspec.yaml and $asset. After a successful build, also commit
 ckeditor_webview_flutter.lock. If a lock already exists and the version request
 changed, run dart run ckeditor_webview_flutter --update, then flutter clean.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import 'ckeditor_assets.dart';
 import 'ckeditor_bridge.dart';
 
 /// The CKEditor build that runs in an editor document.
@@ -7,7 +8,7 @@ class CkEditorEngine {
   const CkEditorEngine._(this.version, this._major, this._metadata);
 
   /// The build in assets/editor, which needs no metadata check.
-  static const bundled = CkEditorEngine._('41.4.1', 41, {});
+  static const bundled = CkEditorEngine._(bundledEditorVersion, 41, {});
 
   /// Reads the metadata that tool/ckeditor_builder/build.cjs writes into every
   /// generated asset.
