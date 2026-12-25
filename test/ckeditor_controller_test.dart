@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show Rect;
 
 import 'package:ckeditor_webview_flutter/ckeditor_webview_flutter.dart';
 import 'package:ckeditor_webview_flutter/src/ckeditor_bridge.dart';
@@ -393,6 +394,8 @@ void main() {
     '{"type":"resize","data":{"height":300}}',
     '{"type":"resize","data":{"height":300,"caretTop":1,"captureGestures":false}}',
     '{"type":"resize","data":{"height":300,"caretTop":"1","caretBottom":2,"captureGestures":false}}',
+    '{"type":"resize","data":{"height":300,"captureGestures":false,"wideTables":7}}',
+    '{"type":"resize","data":{"height":300,"captureGestures":false,"wideTables":[{"left":1}]}}',
   ]) {
     test('an invalid event is fatal only before ready: $message', () async {
       session.attach();
@@ -422,6 +425,9 @@ void main() {
         'caretTop': 10.5,
         'caretBottom': 20,
         'captureGestures': true,
+        'wideTables': [
+          {'left': 10, 'top': 20.5, 'right': 380, 'bottom': 90},
+        ],
       });
       session.event('resize', {
         'height': 320.5,
@@ -441,15 +447,18 @@ void main() {
     expect(session.log,
         ['ready', 'onReady', 'onFocus', 'onBlur', '<p>Changed</p>']);
     expect(controller.cachedHtml, '<p>Changed</p>');
-    expect(session.layouts, [
-      (height: 300.0, caretTop: 10.5, caretBottom: 20.0, captureGestures: true),
-      (
-        height: 320.5,
-        caretTop: null,
-        caretBottom: null,
-        captureGestures: false
-      ),
-    ]);
+    final [layout, olderAssetLayout] = session.layouts;
+    expect(layout.height, 300);
+    expect((layout.caretTop, layout.caretBottom), (10.5, 20.0));
+    expect(layout.captureGestures, isTrue);
+    expect(layout.wideTables, [const Rect.fromLTRB(10, 20.5, 380, 90)]);
+    expect(olderAssetLayout, (
+      height: 320.5,
+      caretTop: null,
+      caretBottom: null,
+      captureGestures: false,
+      wideTables: const <Rect>[],
+    ));
     session.log.clear();
     controller.detach(session.owner);
     send();
@@ -568,7 +577,7 @@ class EditorSession {
   final commands = <(String, List<Object?>)>[];
   final errors = <CkEditorError>[];
   final stats = <CkEditorContentStats>[];
-  final layouts = <Object>[];
+  final layouts = <CkEditorLayout>[];
 
   /// Callback and listener order for events without their own list.
   final log = <String>[];

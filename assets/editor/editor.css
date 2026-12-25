@@ -79,3 +79,8 @@ html.editor-auto-height body,
   max-width: 100%;
   overflow-x: auto;
 }
+
+/* Cells are editables as well. Pass their drags on to the table. */
+.editor-tables #editor-container .ck-content .ck-editor__nested-editable {
+  overscroll-behavior: auto;
+}

@@ -202,7 +202,37 @@ test('real CKEditor opt-in table editing', { timeout: 60000 }, async t => {
       assert.ok(geometry.pageWidth <= geometry.viewport, JSON.stringify(geometry));
       assert.ok(geometry.headers.every((width, index) => Math.abs(width - geometry.cells[index]) <= 1),
         'header/body columns must stay aligned');
+      // Touch drags start in a cell. Chrome 124 on Android does not scroll the
+      // table when the cell contains them; desktop Chrome does not show this.
+      assert.deepEqual(await page.evaluate(() => ['.ck-content', '.ck-content th', '.ck-content td'].map(selector =>
+        getComputedStyle(document.querySelector(selector)).overscrollBehavior)), ['contain', 'auto', 'auto']);
     }
+  });
+
+  await t.test('auto-height reports the visible area of tables that scroll sideways', async t => {
+    const page = await editor(t, { initialHtml: tableHtml + '<table><tbody><tr><td>Wide</td></tr></tbody></table>',
+      autoHeight: true, customCss: '#editor-container .ck-content .table:last-child td { min-width: 240px; }' });
+    const layout = () => page.evaluate(() => window.testMessages.filter(event => event.type === 'resize').at(-1)?.data);
+    await page.waitForFunction(() => window.testMessages.some(event => event.type === 'resize'));
+    const narrow = await layout();
+    assert.deepEqual(narrow.wideTables, []);
+    // The added column changes only the width of the table, not the editor height.
+    await page.evaluate(() => {
+      const editor = window.testEditor;
+      const cell = editor.model.document.getRoot().getChild(1).getChild(0).getChild(0);
+      editor.model.change(writer => writer.setSelection(cell, 'in'));
+      editor.execute('insertTableColumnRight');
+    });
+    await page.waitForFunction(() => window.testMessages.at(-1)?.data?.wideTables?.length === 1);
+    const wide = await layout();
+    assert.equal(wide.height, narrow.height);
+    const area = await page.locator('.ck-content .table > table').last().boundingBox();
+    assert.deepEqual(wide.wideTables, [{ left: Math.round(area.x), top: Math.round(area.y),
+      right: Math.round(area.x + area.width), bottom: Math.round(area.y + area.height) }]);
+    assert.ok(wide.wideTables[0].right <= 390, JSON.stringify(wide));
+    await page.evaluate(() => window.testEditor.execute('undo'));
+    await page.waitForFunction(() => window.testMessages.filter(event => event.type === 'resize')
+      .at(-1).data.wideTables.length === 0);
   });
 
   await t.test('read-only disables table commands while preserving HTML', async t => {

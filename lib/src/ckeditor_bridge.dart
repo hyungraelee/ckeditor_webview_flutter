@@ -2,16 +2,19 @@
 
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:ui' show Rect;
 
 import 'ckeditor_content_stats.dart';
 import 'ckeditor_error.dart';
 
-/// UI geometry only; it never changes the saved document HTML.
+/// UI geometry only; it never changes the saved document HTML. The wide tables
+/// are the visible areas of tables that scroll sideways.
 typedef CkEditorLayout = ({
   double height,
   double? caretTop,
   double? caretBottom,
   bool captureGestures,
+  List<Rect> wideTables,
 });
 
 /// An event posted to Flutter by the bridge in assets/editor/editor.js.
@@ -106,10 +109,31 @@ CkEditorLayout _decodeLayout(Object? data) {
       caretTop: caret.$1,
       caretBottom: caret.$2,
       captureGestures: captureGestures,
+      wideTables: _decodeWideTables(data['wideTables']),
     );
   }
   throw const FormatException('Invalid editor geometry.');
 }
+
+List<Rect> _decodeWideTables(Object? data) => switch (data) {
+      // Older generated assets do not report wide tables.
+      null => const [],
+      final List<Object?> tables => [
+          for (final table in tables)
+            switch (table) {
+              {
+                'left': final num left,
+                'top': final num top,
+                'right': final num right,
+                'bottom': final num bottom,
+              } =>
+                Rect.fromLTRB(left.toDouble(), top.toDouble(), right.toDouble(),
+                    bottom.toDouble()),
+              _ => throw const FormatException('Invalid table geometry.'),
+            },
+        ],
+      _ => throw const FormatException('Invalid table geometry.'),
+    };
 
 /// Settings that the bridge applies when it creates an editor. Every setting is
 /// required so that the widget cannot silently omit one.
