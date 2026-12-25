@@ -2,16 +2,13 @@
 
 import 'dart:io';
 
+import 'package:ckeditor_webview_flutter/src/ckeditor_assets.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
 const _package = 'ckeditor_webview_flutter';
-const _marker = '<!-- ckeditor_webview_flutter:generated -->';
 
-/// Register an application-owned transformer input without invoking Node/npm.
-void initializeEditor(List<String> arguments) {
-  if (arguments.contains('--help') || arguments.contains('-h')) {
-    stdout.writeln('''CKEditor optional editor setup
+const _usage = '''CKEditor optional editor setup
 
 Usage:
   dart run ckeditor_webview_flutter init --version "^42.0.0"
@@ -25,9 +22,47 @@ Run from the consuming Flutter app root after adding this package and running
 flutter pub get. This command preserves unrelated pubspec settings/comments,
 creates the transformer input, and prints the required widget configuration.
 It does not overwrite user HTML, modify Dart files, or invoke Node/npm.
-''');
+''';
+
+typedef _Options = ({String version, String asset});
+
+/// The pubspec.yaml sections that setup may change; null when absent.
+typedef _Sections = ({YamlMap? config, YamlMap? flutter, YamlList? assets});
+
+/// Register an application-owned transformer input without invoking Node/npm.
+void initializeEditor(List<String> arguments) {
+  if (arguments.contains('--help') || arguments.contains('-h')) {
+    stdout.writeln(_usage);
     return;
   }
+  // Complete all validation and construct the YAML before changing any files.
+  final options = _parseOptions(arguments);
+  final input = _checkInput(options.asset);
+  final pubspec = File('pubspec.yaml');
+  if (!pubspec.existsSync()) {
+    throw const FormatException(
+        'Run init from the consuming Flutter app root.');
+  }
+  final source = pubspec.readAsStringSync();
+  final sections = _parsePubspec(source);
+  final index = _findRegistration(sections.assets, options.asset);
+  final result = _updatePubspec(source, sections, index, options);
+
+  final created = !input.existsSync();
+  if (created) {
+    input.parent.createSync(recursive: true);
+    input.writeAsStringSync('$generatedAssetMarker\n');
+  }
+  try {
+    if (result != source) pubspec.writeAsStringSync(result);
+  } catch (_) {
+    if (created) input.deleteSync();
+    rethrow;
+  }
+  stdout.writeln(_instructions(options));
+}
+
+_Options _parseOptions(List<String> arguments) {
   final options = <String, String>{};
   for (var index = 0; index < arguments.length; index++) {
     final argument = arguments[index];
@@ -60,13 +95,15 @@ It does not overwrite user HTML, modify Dart files, or invoke Node/npm.
     );
   }
   final asset = options['--asset'] ?? 'assets/ckeditor.html';
-  final parts = asset.split('/');
-  if (!RegExp(r'^[A-Za-z0-9_./-]+\.html$').hasMatch(asset) ||
-      parts.any((part) => part.isEmpty || part == '.' || part == '..')) {
-    throw const FormatException(
-      'Use a relative HTML asset key without traversal or URL components.',
-    );
+  if (!isEditorAssetKey(asset)) {
+    throw const FormatException(invalidEditorAssetMessage);
   }
+  return (version: version, asset: asset);
+}
+
+/// Returns the HTML input, which is either missing or already generated.
+File _checkInput(String asset) {
+  final parts = asset.split('/');
   var current = Directory.current.path;
   for (var index = 0; index < parts.length; index++) {
     current = '$current/${parts[index]}';
@@ -79,17 +116,16 @@ It does not overwrite user HTML, modify Dart files, or invoke Node/npm.
     }
   }
   final input = File(asset);
-  if (input.existsSync() && input.readAsStringSync().trim() != _marker) {
+  if (input.existsSync() &&
+      input.readAsStringSync().trim() != generatedAssetMarker) {
     throw FormatException(
       'Refusing to overwrite existing HTML at $asset. Choose another --asset.',
     );
   }
-  final pubspec = File('pubspec.yaml');
-  if (!pubspec.existsSync()) {
-    throw const FormatException(
-        'Run init from the consuming Flutter app root.');
-  }
-  final source = pubspec.readAsStringSync();
+  return input;
+}
+
+_Sections _parsePubspec(String source) {
   final document = loadYaml(source);
   if (document is! YamlMap ||
       document['dependencies'] is! YamlMap ||
@@ -116,92 +152,89 @@ It does not overwrite user HTML, modify Dart files, or invoke Node/npm.
   if (assets != null && assets is! YamlList) {
     throw const FormatException('flutter.assets must be a YAML list.');
   }
+  return (
+    config: config as YamlMap?,
+    flutter: flutter as YamlMap?,
+    assets: assets as YamlList?,
+  );
+}
+
+/// Returns the index of [asset] in [assets], or null when it is not registered.
+int? _findRegistration(YamlList? assets, String asset) {
   final matches = <int>[];
-  if (assets is YamlList) {
-    for (var index = 0; index < assets.length; index++) {
-      final entry = assets[index];
-      if (entry == asset || entry is YamlMap && entry['path'] == asset) {
-        matches.add(index);
-        if (entry is YamlMap) {
-          if (entry.keys.any((key) => key != 'path' && key != 'transformers')) {
-            throw FormatException(
-              'Asset $asset has additional restrictions. Choose another --asset.',
-            );
-          }
-          final transformers = entry['transformers'];
-          if (transformers != null &&
-              !(transformers is YamlList &&
-                  (transformers.isEmpty ||
-                      transformers.length == 1 &&
-                          transformers.first is YamlMap &&
-                          (transformers.first as YamlMap).length == 1 &&
-                          (transformers.first as YamlMap)['package'] ==
-                              _package))) {
-            throw FormatException(
-              'Asset $asset has a conflicting transformer. Choose another --asset.',
-            );
-          }
-        }
-      }
+  for (final (index, entry) in (assets ?? const []).indexed) {
+    if (entry is YamlMap ? entry['path'] != asset : entry != asset) continue;
+    matches.add(index);
+    if (entry is! YamlMap) continue;
+    if (entry.keys.any((key) => key != 'path' && key != 'transformers')) {
+      throw FormatException(
+        'Asset $asset has additional restrictions. Choose another --asset.',
+      );
+    }
+    if (!_canRegister(entry['transformers'])) {
+      throw FormatException(
+        'Asset $asset has a conflicting transformer. Choose another --asset.',
+      );
     }
   }
   if (matches.length > 1) {
     throw FormatException('Asset $asset is registered more than once.');
   }
+  return matches.firstOrNull;
+}
 
-  // Complete all validation and construct the YAML before changing any files.
+/// Whether [transformers] is unset or contains only this package's transformer.
+bool _canRegister(Object? transformers) => switch (transformers) {
+      null => true,
+      YamlList(isEmpty: true) => true,
+      YamlList(length: 1, first: YamlMap(length: 1, :final entries)) =>
+        entries.single.key == 'package' && entries.single.value == _package,
+      _ => false,
+    };
+
+String _updatePubspec(
+  String source,
+  _Sections sections,
+  int? index,
+  _Options options,
+) {
+  final (:config, :flutter, :assets) = sections;
+  final (:version, :asset) = options;
   final editor = YamlEditor(source);
-  if (config is! YamlMap) {
+  if (config == null) {
     editor.update([_package], {'editor_version': version});
   } else if (config['editor_version'] != version) {
     editor.update([_package, 'editor_version'], version);
   }
-  if (flutter is! YamlMap) editor.update(['flutter'], <String, Object>{});
-  final registration = {
-    'path': asset,
-    'transformers': [
-      {'package': _package},
-    ],
-  };
-  if (assets is! YamlList) {
+  if (flutter == null) editor.update(['flutter'], <String, Object>{});
+  final transformers = [
+    {'package': _package},
+  ];
+  final registration = {'path': asset, 'transformers': transformers};
+  if (assets == null) {
     editor.update(['flutter', 'assets'], [registration]);
-  } else if (matches.isEmpty) {
+  } else if (index == null) {
     editor.appendToList(['flutter', 'assets'], registration);
-  } else {
-    final index = matches.single;
-    final entry = assets[index];
-    if (entry is! YamlMap) {
-      editor.update(['flutter', 'assets', index], registration);
-    } else if (entry['transformers'] == null ||
-        (entry['transformers'] as YamlList).isEmpty) {
-      editor.update(
-        ['flutter', 'assets', index, 'transformers'],
-        registration['transformers'],
-      );
+  } else if (assets[index] case final YamlMap entry) {
+    if (entry['transformers'] case null || YamlList(isEmpty: true)) {
+      editor.update(['flutter', 'assets', index, 'transformers'], transformers);
     }
+  } else {
+    editor.update(['flutter', 'assets', index], registration);
   }
-  final result = editor.toString();
-  final created = !input.existsSync();
-  if (created) {
-    input.parent.createSync(recursive: true);
-    input.writeAsStringSync('$_marker\n');
-  }
-  try {
-    if (result != source) pubspec.writeAsStringSync(result);
-  } catch (_) {
-    if (created) input.deleteSync();
-    rethrow;
-  }
-  stdout.writeln('''Editor setup complete: $asset ($version).
+  return editor.toString();
+}
+
+String _instructions(_Options options) =>
+    '''Editor setup complete: ${options.asset} (${options.version}).
 
 Use this option on each widget that should load the generated editor:
-  CkEditorWebView(controller: controller, editorAsset: '$asset')
+  CkEditorWebView(controller: controller, editorAsset: '${options.asset}')
 
 Run flutter pub get, then flutter run/build. Node.js 20+ and npm are required
 when building this asset, not during init or on the mobile device.
-Widgets without editorAsset continue to use the bundled CKEditor 41.4.1.
-Commit pubspec.yaml and $asset. After a successful build, also commit
+Widgets without editorAsset continue to use the bundled CKEditor $bundledEditorVersion.
+Commit pubspec.yaml and ${options.asset}. After a successful build, also commit
 ckeditor_webview_flutter.lock. If a lock already exists and the version request
 changed, run dart run ckeditor_webview_flutter --update, then flutter clean.
-''');
-}
+''';

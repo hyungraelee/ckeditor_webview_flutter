@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import 'ckeditor_assets.dart';
 import 'ckeditor_error.dart';
 
 /// The only document that one WebView session may open, and how far it loaded.
 class CkEditorDocument {
   /// Throws a [CkEditorError] unless [assetKey] is a plain relative HTML asset.
   CkEditorDocument(this.assetKey) {
-    if (!RegExp(r'^[A-Za-z0-9_./-]+\.html$').hasMatch(assetKey) ||
-        assetKey
-            .split('/')
-            .any((part) => part.isEmpty || part == '.' || part == '..')) {
+    if (!isEditorAssetKey(assetKey)) {
       throw const CkEditorError(
         code: 'invalid_editor_asset',
-        message:
-            'Use a relative HTML asset key without traversal or URL components.',
+        message: invalidEditorAssetMessage,
       );
     }
   }

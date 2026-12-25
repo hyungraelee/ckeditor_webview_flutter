@@ -3,6 +3,7 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:ckeditor_webview_flutter/src/ckeditor_assets.dart';
 import 'package:yaml/yaml.dart';
 
 import 'src/ckeditor_setup.dart';
@@ -69,12 +70,10 @@ flutter clean before rebuilding so Flutter re-runs the asset transformer.
     }
     if (options['--input'] case final input?) {
       if (!await File(input).exists() ||
-          !(await File(input).readAsString()).contains(
-            '<!-- ckeditor_webview_flutter:generated -->',
-          )) {
+          !(await File(input).readAsString()).contains(generatedAssetMarker)) {
         throw const FormatException(
           'The input must be an HTML placeholder containing '
-          '<!-- ckeditor_webview_flutter:generated -->.',
+          '$generatedAssetMarker.',
         );
       }
     }
