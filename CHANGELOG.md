@@ -1,3 +1,11 @@
+## 0.3.2
+
+- Fix drags in automatic-height editors scrolling the surrounding page instead of reaching the editor while a menu or balloon is open, text is selected, or table cells are selected.
+- Fix `setState() or markNeedsBuild() called during build` errors when a `CkEditorController` listener or `onError` rebuilds the screen while the editor is being added or removed. These callbacks now run after the current build; `CkEditorController.state` still changes immediately.
+- Fix the controller staying ready when the editor fails late in initialization. It now enters the error state, so the editor can be retried.
+
+Existing custom `editorAsset` builds do not need to be regenerated for these fixes.
+
 ## 0.3.1
 
 - Add optional content statistics through `enableContentStats`, `onContentStatsChanged`, and `CkEditorController.getContentStats()`, providing plain text, Unicode character counts, and empty-content validation, including pending source edits.
