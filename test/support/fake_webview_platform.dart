@@ -19,6 +19,12 @@ class FakeWebViewPlatform extends WebViewPlatform {
   /// Android quotes JavaScript string results again; iOS returns them as is.
   bool quoteResults = false;
 
+  /// Result of evaluating a translation script.
+  Object Function() registerTranslation = () => true;
+
+  /// Thrown while a WebView loads its document.
+  Object? loadError;
+
   FakeWebView get current => webViews.last;
 
   @override
@@ -48,21 +54,25 @@ class FakeWebView extends PlatformWebViewController {
 
   final FakeWebViewPlatform _platform;
   final commands = <(String, List<Object?>)>[];
+  final translationScripts = <String>[];
   final _channels = <String, void Function(JavaScriptMessage)>{};
   JavaScriptMode? _javaScriptMode;
   late _FakeNavigationDelegate _navigation;
   String? loadedAsset;
   Map<String, dynamic>? options;
   String html = '';
+  int initializeCalls = 0;
   int destroyCalls = 0;
 
   /// Completes the document load the way native WebViews report it.
   void finishLoading([String url = bundledDocument]) {
     startPage(url);
-    _navigation.onPageFinished(url);
+    finishPage(url);
   }
 
   void startPage(String url) => _navigation.onPageStarted(url);
+
+  void finishPage(String url) => _navigation.onPageFinished(url);
 
   void failResource({bool? isForMainFrame}) =>
       _navigation.onWebResourceError(WebResourceError(
@@ -102,6 +112,7 @@ class FakeWebView extends PlatformWebViewController {
         !_channels.containsKey('CkEditorChannel')) {
       throw StateError('The bridge cannot run in this WebView.');
     }
+    if (_platform.loadError case final error?) throw error;
     loadedAsset = key;
   }
 
@@ -109,6 +120,10 @@ class FakeWebView extends PlatformWebViewController {
   Future<Object> runJavaScriptReturningResult(String javaScript) async {
     if (javaScript.contains('CKEDITOR_BUNDLE_INFO')) {
       return _result(_platform.bundleInfo);
+    }
+    if (javaScript.contains('CKEDITOR_TRANSLATIONS')) {
+      translationScripts.add(javaScript);
+      return _platform.registerTranslation();
     }
     if (javaScript.contains('ckBridge.destroy()')) {
       destroyCalls++;
@@ -121,6 +136,7 @@ class FakeWebView extends PlatformWebViewController {
       options =
           jsonDecode(javaScript.substring(start + initialize.length, end));
       html = options!['initialHtml'] as String;
+      initializeCalls++;
       return true;
     }
     const invoke = 'window.ckBridge.invoke(';

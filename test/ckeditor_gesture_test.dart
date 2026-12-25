@@ -13,11 +13,12 @@ import 'support/fake_webview_platform.dart';
 /// These tests run Flutter's own platform view gesture handling. Only the
 /// native view behind it is fake.
 void main() {
-  const touch = Offset(400, 300);
+  const touch = Offset(400, 200);
   const down = PointerDownEvent;
   const move = PointerMoveEvent;
   const up = PointerUpEvent;
   late _SurfacePlatform platform;
+  late CkEditorController controller;
   late ScrollController form;
 
   setUp(() {
@@ -25,33 +26,38 @@ void main() {
     WebViewPlatform.instance = platform;
   });
 
+  /// Shows the form, or updates it, and waits for the editor's new WebView.
+  Future<void> open(WidgetTester tester, {required bool autoHeight}) async {
+    await tester.pumpWidget(MaterialApp(
+      home: SingleChildScrollView(
+        controller: form,
+        child: Column(children: [
+          CkEditorWebView(
+            controller: controller,
+            autoHeight: autoHeight,
+            height: autoHeight ? null : 500,
+          ),
+          const SizedBox(height: 2000),
+        ]),
+      ),
+    ));
+    platform.current.finishLoading();
+    await tester.pump();
+    platform.current.event('ready');
+    await tester.pump();
+  }
+
   void editorTest(
     String description,
     WidgetTesterCallback body, {
     bool autoHeight = true,
   }) =>
       testWidgets(description, (tester) async {
-        final controller = CkEditorController();
+        controller = CkEditorController();
         addTearDown(controller.dispose);
         form = ScrollController();
         addTearDown(form.dispose);
-        await tester.pumpWidget(MaterialApp(
-          home: SingleChildScrollView(
-            controller: form,
-            child: Column(children: [
-              CkEditorWebView(
-                controller: controller,
-                autoHeight: autoHeight,
-                height: autoHeight ? null : 500,
-              ),
-              const SizedBox(height: 2000),
-            ]),
-          ),
-        ));
-        platform.current.finishLoading();
-        await tester.pump();
-        platform.current.event('ready');
-        await tester.pump();
+        await open(tester, autoHeight: autoHeight);
         await body(tester);
         await tester.pumpWidget(const SizedBox());
         await tester.pump();
@@ -119,6 +125,16 @@ void main() {
       (tester) async {
     expect(await drag(tester), [down, move, move, up]);
     expect(form.offset, 0);
+  });
+
+  editorTest('switching to a fixed height hands every drag to the editor',
+      (tester) async {
+    expect(await drag(tester), isEmpty);
+    final scrolled = form.offset;
+    await open(tester, autoHeight: false);
+    expect(platform.webViews, hasLength(2));
+    expect(await drag(tester), [down, move, move, up]);
+    expect(form.offset, scrolled);
   });
 }
 
