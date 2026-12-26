@@ -622,6 +622,26 @@ void main() {
       await removeEditor(tester);
     });
 
+    editorTest('keeps drags from moving the page inside the editor',
+        (tester) async {
+      const rule = 'html, .ck-content * { touch-action: pan-x pinch-zoom; }';
+      await tester.pumpWidget(screen(SingleChildScrollView(
+        child: CkEditorWebView(controller: controller, autoHeight: true),
+      )));
+      await makeReady(tester);
+      expect(platform.current.initializationSetup, contains(rule));
+      await removeEditor(tester);
+
+      // A fixed-height editor scrolls its own document.
+      await tester.pumpWidget(screen(
+        CkEditorWebView(controller: controller, height: 300),
+      ));
+      await makeReady(tester);
+      expect(platform.current.initializationSetup,
+          isNot(contains('touch-action')));
+      await removeEditor(tester);
+    });
+
     editorTest('scrolls the form until the caret is visible', (tester) async {
       final scroll = ScrollController();
       addTearDown(scroll.dispose);
