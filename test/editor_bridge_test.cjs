@@ -250,6 +250,18 @@ test('failed creation removes CSS and does not announce ready', async t => {
   assert.equal(h.messages[0].data.code, 'editor_create_failed');
 });
 
+test('a failure after ready destroys the editor and reports a creation error', async t => {
+  // Flutter relies on this code to leave its ready state.
+  const h = createHarness();
+  t.after(() => h.destroy());
+  // The fixture has no model traversal, so the initial statistics read fails.
+  await h.initialize({ enableContentStats: true });
+  assert.deepEqual(h.messages.map(event => event.type), ['ready', 'error']);
+  assert.equal(h.messages.at(-1).data.code, 'editor_create_failed');
+  assert.equal(h.destroyed, 1);
+  assert.equal(h.invoke('getHtml').error.code, 'editor_not_ready');
+});
+
 for (const reason of [null, 'Rejected by the engine', 7]) {
   test(`non-Error creation rejection reaches the error channel: ${reason}`, async t => {
     const h = createHarness({ failCreation: true, creationError: reason });

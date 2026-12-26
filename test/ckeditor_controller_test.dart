@@ -4,6 +4,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ckeditor_webview_flutter/ckeditor_webview_flutter.dart';
+import 'package:ckeditor_webview_flutter/src/ckeditor_bridge.dart';
+import 'package:ckeditor_webview_flutter/src/ckeditor_controller.dart'
+    show CkEditorCallbacks;
 import 'package:flutter_test/flutter_test.dart';
 
 Matcher errorCode(String code) => isA<CkEditorError>().having(
@@ -376,6 +379,103 @@ void main() {
     expect(session.commands.map((command) => command.$1), ['getHtml']);
   });
 
+  for (final message in [
+    'not JSON',
+    '[]',
+    '{"data":{}}',
+    '{"type":"unknown"}',
+    '{"type":"change"}',
+    '{"type":"change","data":{"html":7}}',
+    '{"type":"error","data":{"code":"javascript_error"}}',
+    '{"type":"resize"}',
+    '{"type":"resize","data":{"height":0,"captureGestures":false}}',
+    '{"type":"resize","data":{"height":1e999,"captureGestures":false}}',
+    '{"type":"resize","data":{"height":300}}',
+    '{"type":"resize","data":{"height":300,"caretTop":1,"captureGestures":false}}',
+    '{"type":"resize","data":{"height":300,"caretTop":"1","caretBottom":2,"captureGestures":false}}',
+  ]) {
+    test('an invalid event is fatal only before ready: $message', () async {
+      session.attach();
+      session.ready();
+      controller.handleMessage(session.owner, message);
+      expect(session.errors.single.code, 'invalid_json_message');
+      expect(session.layouts, isEmpty);
+      expect(controller.cachedHtml, '<p>Seed</p>');
+      expect(controller.state, CkEditorState.ready);
+
+      controller.detach(session.owner);
+      final replacement = EditorSession(controller)..attach();
+      controller.handleMessage(replacement.owner, message);
+      expect(replacement.errors.single.code, 'invalid_json_message');
+      expect(controller.state, CkEditorState.error);
+    });
+  }
+
+  test('editor events reach callbacks only while the session is ready', () {
+    session.attach();
+    void send() {
+      session.event('focus');
+      session.event('blur');
+      session.event('change', {'html': '<p>Changed</p>'});
+      session.event('resize', {
+        'height': 300,
+        'caretTop': 10.5,
+        'caretBottom': 20,
+        'captureGestures': true,
+      });
+      session.event('resize', {
+        'height': 320.5,
+        'caretTop': null,
+        'caretBottom': null,
+        'captureGestures': false,
+      });
+    }
+
+    send();
+    expect(session.log, isEmpty);
+    expect(controller.cachedHtml, '<p>Seed</p>');
+    controller.addListener(() => session.log.add(controller.state.name));
+    session.ready();
+    session.ready();
+    send();
+    expect(session.log,
+        ['ready', 'onReady', 'onFocus', 'onBlur', '<p>Changed</p>']);
+    expect(controller.cachedHtml, '<p>Changed</p>');
+    expect(session.layouts, [
+      (height: 300.0, caretTop: 10.5, caretBottom: 20.0, captureGestures: true),
+      (
+        height: 320.5,
+        caretTop: null,
+        caretBottom: null,
+        captureGestures: false
+      ),
+    ]);
+    session.log.clear();
+    controller.detach(session.owner);
+    send();
+    expect(session.log, isEmpty);
+    expect(session.layouts, hasLength(2));
+  });
+
+  test('only fatal error events end a ready session', () async {
+    session.attach();
+    session.ready();
+    session.event('error', {'code': 'get_data_failed', 'message': 'Retry it'});
+    expect(controller.state, CkEditorState.ready);
+
+    final response = Completer<Object>();
+    session.respond = (_, __) => response.future;
+    final read = expectLater(
+        controller.getHtml(), throwsA(errorCode('editor_create_failed')));
+    await flushQueue();
+    session.event(
+        'error', {'code': 'editor_create_failed', 'message': 'Late failure'});
+    await read;
+    expect(controller.state, CkEditorState.error);
+    await expectLater(
+        controller.getHtml(), throwsA(errorCode('editor_create_failed')));
+  });
+
   test('completed commands do not become failures when a session ends',
       () async {
     session.attach();
@@ -468,6 +568,10 @@ class EditorSession {
   final commands = <(String, List<Object?>)>[];
   final errors = <CkEditorError>[];
   final stats = <CkEditorContentStats>[];
+  final layouts = <Object>[];
+
+  /// Callback and listener order for events without their own list.
+  final log = <String>[];
   Map<String, dynamic>? options;
   String html = '';
   int destroyCalls = 0;
@@ -480,8 +584,15 @@ class EditorSession {
       owner: owner,
       execute: execute,
       initialHtml: initialHtml,
-      onError: errors.add,
-      onContentStatsChanged: stats.add,
+      callbacks: CkEditorCallbacks(
+        onReady: () => log.add('onReady'),
+        onChanged: log.add,
+        onFocus: () => log.add('onFocus'),
+        onBlur: () => log.add('onBlur'),
+        onError: errors.add,
+        onContentStatsChanged: stats.add,
+        onLayoutChanged: layouts.add,
+      ),
     );
   }
 
@@ -492,16 +603,19 @@ class EditorSession {
           bool enableContentStats = false}) =>
       controller.initialize(
         owner,
-        readOnly: false,
-        changeDebounce: const Duration(milliseconds: 300),
-        autoHeight: false,
-        minHeight: 300,
-        enableTables: enableTables,
-        enableContentStats: enableContentStats,
-        toolbarItems: const ['bold', '|', 'sourceEditing'],
-        config: config,
-        customCss: customCss,
-        licenseKey: 'runtime-key',
+        CkEditorOptions(
+          readOnly: false,
+          changeDebounce: const Duration(milliseconds: 300),
+          autoHeight: false,
+          minHeight: 300,
+          enableTables: enableTables,
+          enableContentStats: enableContentStats,
+          uiLanguage: 'en',
+          toolbarItems: const ['bold', '|', 'sourceEditing'],
+          config: config,
+          customCss: customCss,
+          licenseKey: 'runtime-key',
+        ),
       );
 
   void ready() => event('ready');
