@@ -145,9 +145,17 @@
           !!editor.plugins.get('TableSelection').getSelectedTableCells()) ||
         !!editorElement.querySelector('[aria-expanded="true"]') ||
         !!(inEditor && !selection.isCollapsed);
+      // Flutter sends a sideways drag to the editor only if it starts here.
+      const wideTables = [...editorElement.querySelectorAll('.ck-content .table > table')]
+        .filter(table => table.scrollWidth > table.clientWidth)
+        .map(table => {
+          const { left, top, right, bottom } = table.getBoundingClientRect();
+          return { left: Math.round(left), top: Math.round(top),
+            right: Math.round(right), bottom: Math.round(bottom) };
+        });
       const data = {
         height: Math.ceil(editorElement.getBoundingClientRect().height),
-        caretTop, caretBottom, captureGestures
+        caretTop, caretBottom, captureGestures, wideTables
       };
       const serialized = JSON.stringify(data);
       if (data.height > 0 && serialized !== lastLayout) {

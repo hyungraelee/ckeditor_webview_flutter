@@ -9,7 +9,8 @@ const _margin = 20.0;
 /// Scrolls the vertical scroll view around [editor] until the caret in [layout]
 /// is inside the viewport and above the keyboard.
 void revealCaret(BuildContext editor, CkEditorLayout layout) {
-  final (height: _, :caretTop, :caretBottom, captureGestures: _) = layout;
+  final caretTop = layout.caretTop;
+  final caretBottom = layout.caretBottom;
   final scrollable = Scrollable.maybeOf(editor);
   final editorBox = editor.findRenderObject();
   final viewport = scrollable?.context.findRenderObject();

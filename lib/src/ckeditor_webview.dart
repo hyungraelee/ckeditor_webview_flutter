@@ -591,7 +591,7 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
             child: WebViewWidget(
               key: ObjectKey(webView),
               controller: webView,
-              gestureRecognizers: _gestureRecognizers,
+              gestureRecognizers: _gestureRecognizers(context),
             ),
           ),
         if (!isReady)
@@ -606,13 +606,24 @@ class _CkEditorWebViewState extends State<CkEditorWebView>
 
   /// Changing autoHeight opens a new WebView, so this choice never changes for
   /// an existing platform view.
-  Set<Factory<OneSequenceGestureRecognizer>> get _gestureRecognizers => {
-        Factory<OneSequenceGestureRecognizer>(
-          () => widget.autoHeight
-              ? CkEditorGestureRecognizer(
-                  capturesGestures: () => _layout?.captureGestures ?? false,
-                )
-              : EagerGestureRecognizer(),
-        ),
-      };
+  Set<Factory<OneSequenceGestureRecognizer>> _gestureRecognizers(
+    BuildContext context,
+  ) {
+    final touchSlop =
+        MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? kTouchSlop;
+    return {
+      Factory<OneSequenceGestureRecognizer>(
+        () => widget.autoHeight
+            ? CkEditorGestureRecognizer(
+                capturesGestures: () => _layout?.captureGestures ?? false,
+                isOnWideTable: (position) =>
+                    _layout?.wideTables
+                        .any((table) => table.contains(position)) ??
+                    false,
+                touchSlop: touchSlop,
+              )
+            : EagerGestureRecognizer(),
+      ),
+    };
+  }
 }
